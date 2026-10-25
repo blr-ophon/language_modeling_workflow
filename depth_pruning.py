@@ -7,6 +7,8 @@ import copy
 from transformers import DataCollatorWithPadding
 from utils import print_sorted_importance
 
+# TODO: Optimize hooks to save similarities, not tensor inputs and outputs
+
 
 def depth_prune(model, tokenizer, device, dataset, prune_ratio):
     """
@@ -32,9 +34,9 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio):
         collate_fn=collator,
     )
 
-    # dataloader = DataLoader(ds, batch_size=8, shuffle=True)
     importance = calculate_layer_importance_cosine(
-        model, dataloader, device)
+        model, dataloader, device
+    )
     print_sorted_importance(importance)
     removed_layers = select_layers_depth_pruning(model, importance, prune_ratio, 0.1)
     print(f"Removing layers: {removed_layers}")
@@ -118,70 +120,24 @@ def select_layers_depth_pruning(
     return removed
 
 
-def calculate_layer_importance_cosine(model, dataloader, device):
-    hooks, layer_inputs, layer_outputs, num_layers = setup_layer_hooks(model)
-    layer_importance_scores = {i: [] for i in range(num_layers)}
-
-    with torch.no_grad():
-        for batch_idx, batch in enumerate(tqdm(dataloader, desc="Processing batches")):
-            inputs = {k: v.to(device) for k,v in batch.items()} # Send inputs to device
-            model(**inputs)
-
-            for layer_idx in range(num_layers):
-                if layer_idx not in layer_inputs or layer_idx not in layer_outputs:
-                    raise RuntimeError(f"Layer {layer_idx} Hook failed.")
-
-                block_importance = calculate_cosine_importance(
-                    layer_inputs[layer_idx],
-                    layer_outputs[layer_idx],
-                    inputs["attention_mask"],
-                    layer_idx,
-                    is_first_batch=(batch_idx==0)
-                )
-
-                layer_importance_scores[layer_idx].append(block_importance)
-
-            layer_inputs.clear()
-            layer_outputs.clear()
-
-    for hook in hooks:
-        hook.remove()
-
-    final_scores = {}
-    for layer_idx, scores in layer_importance_scores.items():
-        valid_scores = [s for s in scores if np.isfinite(s)]
-        if not valid_scores:
-            raise RuntimeError(f"Layer {layer_idx} not captured. Hook failed.")
-        else:
-            final_scores[layer_idx] = np.mean(valid_scores)
-
-    return final_scores
-
-
-
-def calculate_cosine_importance(input_tensor, output_tensor, attention_mask, layer_idx, is_first_batch=False):
+def batch_mean_importance(similarities, attention_mask, is_first_batch=False):
     """
-    Averaged cosine similarity of input and output tensor vectors. Ignores padding tokens.
+    Averages similarities ignoring padding tokens and returns importance.
     """
-    if input_tensor.numel() == 0 or output_tensor.numel() == 0:
-        return 0.0
-
-    similarities = F.cosine_similarity(input_tensor, output_tensor, dim=-1)
-
     attention_mask = attention_mask.to(similarities.device)
     valid_similarities = similarities * attention_mask
     num_valid_tokens = attention_mask.sum()
 
-    if num_valid_tokens == 0: #D
+    if num_valid_tokens == 0:
         if is_first_batch:
-            print(f"Warning: layer {layer_idx} contained only padding tokens in this batch.")
+            print("Warning: layer contained only padding tokens in this batch.")
         return 0.0
 
     mean_similarity = valid_similarities.sum() / num_valid_tokens
 
     if not torch.isfinite(mean_similarity):
         if is_first_batch:
-            print(f"Warning: layer {layer_idx} generated non-finite similarity values.")
+            print("Warning: layer generated non-finite similarity values.")
         return 0.0
 
     return 1.0 - mean_similarity.item()
@@ -189,17 +145,15 @@ def calculate_cosine_importance(input_tensor, output_tensor, attention_mask, lay
 
 def setup_layer_hooks(model):
     num_layers = len(model.model.layers)
-    layer_inputs = {}
-    layer_outputs = {}
+    layer_similarities = {}
     hooks = []
 
     def create_hook(layer_idx):
         def hook(module, input, output):
             input_tensor = input[0] if isinstance(input, tuple) else input
-            layer_inputs[layer_idx] = input_tensor.detach()
-
             output_tensor = output[0] if isinstance(output, tuple) else output
-            layer_outputs[layer_idx] = output_tensor.detach()
+
+            layer_similarities[layer_idx] = F.cosine_similarity(input_tensor, output_tensor, dim=-1)
 
         return hook
 
@@ -208,4 +162,46 @@ def setup_layer_hooks(model):
             layer.register_forward_hook(create_hook(i))
         )
 
-    return hooks, layer_inputs, layer_outputs, num_layers
+    return hooks, layer_similarities, num_layers
+
+
+def calculate_layer_importance_cosine(model, dataloader, device):
+    # Setup hooks. The similarities are stored in layer_similarities at each pass
+    hooks, layer_similarities, num_layers = setup_layer_hooks(model)
+
+    layer_importance_log = {i: [] for i in range(num_layers)}
+
+    with torch.no_grad():
+        for batch_idx, batch in enumerate(tqdm(dataloader, desc="Processing batches")):
+            # Send batch to device then to model
+            inputs = {k: v.to(device) for k, v in batch.items()}
+            model(**inputs)
+
+            # Calculate mean importance for each layer
+            for layer_idx in range(num_layers):
+                if layer_idx not in layer_similarities:
+                    raise RuntimeError(f"Layer {layer_idx} Hook failed.")
+
+                importance_scores = batch_mean_importance(
+                    layer_similarities[layer_idx],
+                    inputs["attention_mask"],
+                    layer_idx,
+                    is_first_batch=(batch_idx == 0)
+                )
+
+                layer_importance_log[layer_idx].append(importance_scores)
+
+            layer_similarities.clear()
+
+    for hook in hooks:
+        hook.remove()
+
+    final_scores = {}
+    for layer_idx, scores in layer_importance_log.items():
+        valid_scores = [s for s in scores if np.isfinite(s)]
+        if not valid_scores:
+            raise RuntimeError(f"Layer {layer_idx} not captured. Hook failed.")
+        else:
+            final_scores[layer_idx] = np.mean(valid_scores)
+
+    return final_scores

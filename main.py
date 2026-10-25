@@ -15,7 +15,7 @@ from my_data import (
     load_winogrande_depth_pruning, load_xwinograd_pt_depth_pruning,
     load_lambada_depth_pruning
     )
-from depth_pruning import calculate_layer_importance_cosine, depth_prune
+from depth_pruning import depth_prune
 
 def get_device():
     device = "cpu"
@@ -59,8 +59,7 @@ def main():
         # "belebele_por_Latn"
     ]
 
-    model_evaluate(model, tokenizer, benchmark_tasks)
-    breakpoint()
+    # model_evaluate(model, tokenizer, benchmark_tasks)
 
 
     # DEPTH PRUNING
@@ -72,9 +71,9 @@ def main():
 
     ds = concatenate_datasets([ds_1, ds_2])
 
-    breakpoint()
 
     pruned_model = depth_prune(model, tokenizer, device, ds, prune_ratio=0.5)
+    breakpoint()
 
     model_evaluate(pruned_model, tokenizer, benchmark_tasks)
     model_parameters = sum(p.numel() for p in model.parameters())
@@ -86,7 +85,7 @@ def main():
     # WIDTH PRUNING
     ########################################################################### 
 
-    save_and_push_model(pruned_model, tokenizer, "./pruned_model")
+    # save_and_push_model(pruned_model, tokenizer, "./pruned_model")
 
 
 if __name__ == """__main__""":
