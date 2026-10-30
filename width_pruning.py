@@ -1,0 +1,231 @@
+import torch
+import numpy as np
+from torch.utils.data import DataLoader
+import torch.nn as nn
+import copy
+from tqdm import tqdm
+from transformers import DataCollatorWithPadding
+
+
+# TODO: make it accumulate sum inside the hook
+# TODO: Use l2 norm instead. It captures peaks better, whicha
+#       might be specialized neurons
+
+
+def width_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=False):
+    """
+    Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
+    """
+    if keep_original:
+        # NOTE: This will keep the new model in the same device as original
+        model = copy.deepcopy(model)
+
+    def tokenize_example(example):
+        return tokenizer(
+            example["text"],
+            truncation=True,
+            max_length=1024,
+        )
+    dataset = dataset.map(
+        tokenize_example,
+        remove_columns=dataset.column_names,
+    )
+    collator = DataCollatorWithPadding(tokenizer=tokenizer)
+
+    dataloader = DataLoader(
+        dataset,
+        batch_size=1,
+        shuffle=True,
+        collate_fn=collator,
+    )
+
+    weight_scores = compute_weight_scores(model)
+    activation_scores = compute_activation_scores(model, dataloader, device)
+    final_scores = {k: weight_scores[k] * activation_scores
+                    for k, activation_scores in weight_scores.items()}
+
+    n_layers = len(final_scores)
+    n_pruned_neurons = int(prune_ratio * final_scores[0].shape[0])
+
+    for layer_idx in range(n_layers):
+        neurons_to_prune = torch.argsort(final_scores[layer_idx])[:n_pruned_neurons]
+        remove_neurons_mlp(model, layer_idx, neurons_to_prune)
+
+    return model
+
+
+def _setup_up_proj_hooks(model):
+    num_layers = len(model.model.layers)
+    mlp_hidden_activations = {}
+    hooks = []
+
+    def create_hook(layer_idx):
+        def hook(module, input, output):
+            input_tensor = input[0] if isinstance(input, tuple) else input
+            mlp_hidden_activations[layer_idx] = input_tensor
+        return hook
+
+    for i, layer in enumerate(model.model.layers):
+        hooks.append(
+            layer.mlp.down_proj.register_forward_hook(create_hook(i))
+        )
+
+    return hooks, mlp_hidden_activations, num_layers
+
+
+def compute_activation_scores(model, dataloader, device):
+    """
+    Returns mean absolute activations per neuron across all valid tokens,
+    excluding padding tokens.
+    """
+    hooks, mlp_hidden_activations, num_layers = _setup_up_proj_hooks(model)
+
+    activation_sums = {}
+    total_tokens = 0
+
+    try:
+        model.eval()
+        with torch.no_grad():
+            for batch in tqdm(dataloader, desc="Processing batches"):
+                inputs = {k: v.to(device) for k, v in batch.items()}
+                model(**inputs)
+
+                attention_mask = inputs["attention_mask"].bool()
+
+                batch_tokens = attention_mask.sum().item()
+                total_tokens += batch_tokens
+
+                for layer_idx in range(num_layers):
+                    if layer_idx not in mlp_hidden_activations:
+                        raise RuntimeError(
+                            f"Layer {layer_idx} Hook failed."
+                        )
+
+                    activations = mlp_hidden_activations[layer_idx]
+                    # Remove padding tokens activations
+                    valid_activations = activations[attention_mask]
+                    batch_activation_sum = valid_activations.abs().sum(dim=0)
+
+                    if layer_idx not in activation_sums:
+                        activation_sums[layer_idx] = batch_activation_sum.clone()
+                    else:
+                        activation_sums[layer_idx] += batch_activation_sum
+
+                mlp_hidden_activations.clear()
+
+    finally:
+        for hook in hooks:
+            hook.remove()
+
+    if total_tokens == 0:
+        raise RuntimeError("No valid tokens found in the dataloader.")
+
+    final_scores = {
+        layer_idx: activation_sums[layer_idx] / total_tokens
+        for layer_idx in range(num_layers)
+    }
+
+    return final_scores
+
+
+def compute_weight_scores(model):
+    n_layers = len(model.model.layers)
+    importance_scores = {}
+
+    has_gate_activation = False
+    try:
+        model.model.layers[0].mlp.gate_proj
+        has_gate_activation = True
+    except AttributeError:
+        print("Model has no gated activation function")
+
+    for layer_idx in range(n_layers):
+        mlp = model.model.layers[layer_idx].mlp
+
+        up_proj = mlp.up_proj.weight
+        up_proj_distance = up_proj.amax(dim=-1) - up_proj.amin(dim=-1)
+        up_proj_score = up_proj_distance / (up_proj_distance.max() + 1e-8)
+        layer_importance = up_proj_score
+
+        if has_gate_activation:
+            gate_proj = mlp.gate_proj.weight
+            gate_proj_distance = gate_proj.amax(dim=-1) - gate_proj.amin(dim=-1)
+            gate_proj_score = gate_proj_distance / (gate_proj_distance.max() + 1e-8)
+            layer_importance += gate_proj_score
+
+        down_proj = mlp.down_proj.weight
+        down_proj_distance = down_proj.amax(dim=-2) - down_proj.amin(dim=-2)
+        down_proj_score = down_proj_distance / (down_proj_distance.max() + 1e-8)
+        layer_importance += down_proj_score
+
+        importance_scores[layer_idx] = layer_importance
+
+    return importance_scores
+
+
+def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
+    mlp = model.model.layers[layer_idx].mlp
+    up_proj = mlp.up_proj
+    gate_proj = mlp.gate_proj
+    down_proj = mlp.down_proj
+
+    assert up_proj.out_features == gate_proj.out_features
+    assert down_proj.in_features == up_proj.out_features
+
+    W_up = up_proj.weight
+    W_gate = gate_proj.weight
+    W_down = down_proj.weight
+    # W_up and W_gate are (hidden_dim, d_model)
+    # We remove row (neuron_idx) in W_up and W_gate and column (neuron_idx) in W_down
+
+    removed_neurons_idx = torch.tensor(neuron_idx_list)
+    removed_neurons_mask = torch.ones(W_up.size(0), dtype=torch.bool)
+    removed_neurons_mask[removed_neurons_idx] = False
+
+    W_up = W_up[removed_neurons_mask, :]
+    W_gate = W_gate[removed_neurons_mask, :]
+    W_down = W_down[:, removed_neurons_mask]
+
+    new_up = nn.Linear(
+        up_proj.in_features,
+        W_up.shape[0],
+        bias=up_proj.bias is not None,
+        device=W_up.device,
+        dtype=W_up.dtype
+    )
+
+    new_gate = nn.Linear(
+        gate_proj.in_features,
+        W_gate.shape[0],
+        bias=gate_proj.bias is not None,
+        device=W_gate.device,
+        dtype=W_gate.dtype
+    )
+
+    new_down = nn.Linear(
+        W_down.shape[1],
+        down_proj.out_features,
+        bias=down_proj.bias is not None,
+        device=W_down.device,
+        dtype=W_down.dtype
+    )
+
+    with torch.no_grad():
+        new_up.weight.copy_(W_up)
+        new_gate.weight.copy_(W_gate)
+        new_down.weight.copy_(W_down)
+
+        if up_proj.bias is not None:
+            new_up.bias.copy_(up_proj.bias[removed_neurons_mask])
+
+        if gate_proj.bias is not None:
+            new_gate.bias.copy_(gate_proj.bias[removed_neurons_mask])
+
+        if down_proj.bias is not None:
+            new_down.bias.copy_(down_proj.bias)
+
+    mlp.up_proj = new_up
+    mlp.gate_proj = new_gate
+    mlp.down_proj = new_down
+
+

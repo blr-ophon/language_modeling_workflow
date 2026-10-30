@@ -57,6 +57,10 @@ def print_sorted_importance(importance_scores):
         print(f"Layer {layer_idx}: {score:.6f}")
 
 
+def get_num_parameters(model):
+    return sum(p.numel() for p in model.parameters())
+
+
 def save_and_push_model(
     model,
     tokenizer=None,

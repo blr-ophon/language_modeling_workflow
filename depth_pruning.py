@@ -7,18 +7,23 @@ import copy
 from transformers import DataCollatorWithPadding
 from utils import print_sorted_importance
 
-# TODO: Optimize hooks to save similarities, not tensor inputs and outputs
+# TODO: Put inside class DepthPruner and pass a config to it.
+# TODO: keep model or overwrite
 
 
-def depth_prune(model, tokenizer, device, dataset, prune_ratio):
+def depth_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=False):
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
     """
+    if keep_original:
+        # NOTE: This will keep the new model in the same device as original
+        model = copy.deepcopy(model)
+
     def tokenize_example(example):
         return tokenizer(
             example["text"],
             truncation=True,
-            max_length=512,
+            max_length=2048,
         )
 
     dataset = dataset.map(
@@ -45,17 +50,15 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio):
 
 
 def remove_layers(model, layers_to_remove):
-    model_copy = copy.deepcopy(model)
-
-    layers = model_copy.model.layers
+    layers = model.model.layers
     remove_set = set(layers_to_remove)
 
-    model_copy.model.layers = torch.nn.ModuleList(
+    model.model.layers = torch.nn.ModuleList(
         layer for i, layer in enumerate(layers)
         if i not in remove_set
     )
 
-    return model_copy
+    return model
 
 
 def select_layers_depth_pruning(
@@ -185,7 +188,6 @@ def calculate_layer_importance_cosine(model, dataloader, device):
                 importance_scores = batch_mean_importance(
                     layer_similarities[layer_idx],
                     inputs["attention_mask"],
-                    layer_idx,
                     is_first_batch=(batch_idx == 0)
                 )
 
