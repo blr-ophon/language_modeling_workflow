@@ -1,15 +1,17 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from transformers import AutoModelForCausalLM, AutoTokenizer
 from datasets import concatenate_datasets, DatasetDict
+from transformers import AutoModelForCausalLM, AutoTokenizer
 import lm_eval
 from lm_eval import evaluator
 from lm_eval.models.huggingface import HFLM
+from lm_eval.models.vllm_causallms import VLLM
 import time
-import json
+import argparse
 import tabulate
-from evaluate import model_evaluate
+import yaml
+from evaluate import full_evaluate
 from utils import (
     generate_text, save_and_push_model,
     get_num_parameters
@@ -21,10 +23,6 @@ from my_data import (
 from depth_pruning import depth_prune
 from width_pruning import width_prune
 
-# TODO:
-# Use VLLM for faster calibration
-# Use unsloth for knowledge distillation
-
 
 def get_device():
     device = "cpu"
@@ -33,13 +31,23 @@ def get_device():
     return device
 
 
-def main():
-
+def benchmark(cfg):
+    model_path = cfg["model"]
+    benchmark_cfg = cfg["benchmark"]
     device = get_device()
-    # model_path = "google/gemma-3-270m"
-    model_path = "Qwen/Qwen3-0.6B"
-    # model_path = "AIInstituteLNCC/manaca-1b-instruct"
 
+    tokenizer = AutoTokenizer.from_pretrained(model_path)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    use_vllm = benchmark_cfg["use_vllm"]
+    full_evaluate(model_path, tokenizer, device, benchmark_cfg["tasks"],
+                  use_vllm)
+
+
+def prune(cfg):
+    model_path = cfg["model"]
+    device = get_device()
     model = AutoModelForCausalLM.from_pretrained(
         model_path,
         device_map="auto"
@@ -48,39 +56,19 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-
-
-    # PRE-EVALUATION
-    ###########################################################################
-
     base_model_size = get_num_parameters(model)
 
-    benchmark_tasks = [
-        # "arc_easy",
-        "winogrande",
-        # "hellaswag",
-        "lambada_openai",
-        "wikitext",
-
-        # "xwinograd_pt",
-        # "portuguese_bench",
-        # "enem_challenge",
-        # "mmlu_pt_llama",
-        # "assin2_rte",
-        # "assin2_sts",
-        # "belebele_por_Latn"
-    ]
-
-    model_evaluate(model, tokenizer, benchmark_tasks)
+    # model_evaluate(model, tokenizer, benchmark_tasks)
     ds1 = load_winogrande_depth_pruning(calibration_samples=500)
     ds2 = load_lambada_depth_pruning(calibration_samples=500)
     ds3 = load_wikitext_pruning(calibration_samples=500)
     ds = concatenate_datasets([ds1, ds2, ds3])
 
     # DEPTH PRUNING
-    ########################################################################### 
+    ###########################################################################
 
-    pruned_model = depth_prune(model, tokenizer, device, ds, prune_ratio=0.5, keep_original=False)
+    pruned_model = depth_prune(model, tokenizer, device, ds, prune_ratio=0.5,
+                               keep_original=False)
     depth_result = (
         "###################################################################\n"
         "DEPTH PRUNING\n"
@@ -89,12 +77,12 @@ def main():
         f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
     )
     print(depth_result)
-    model_evaluate(pruned_model, tokenizer, benchmark_tasks)
 
     # WIDTH PRUNING
-    ########################################################################### 
+    ###########################################################################
 
-    pruned_model = width_prune(model, tokenizer, device, ds, prune_ratio=0.4, keep_original=False)
+    pruned_model = width_prune(model, tokenizer, device, ds, prune_ratio=0.4,
+                               keep_original=False)
     print(
         "###################################################################\n"
         "WIDTH PRUNING\n"
@@ -102,7 +90,6 @@ def main():
         f"Size after width pruning: {get_num_parameters(pruned_model):,} "
         f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
     )
-    model_evaluate(pruned_model, tokenizer, benchmark_tasks)
 
     print(
         "###################################################################\n"
@@ -113,6 +100,33 @@ def main():
         f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
     )
     # save_and_push_model(pruned_model, tokenizer, "./pruned_model")
+
+
+def distill(cfg):
+    pass
+
+
+def main():
+    with open("config.yml", "r") as file:
+        cfg = yaml.safe_load(file)
+
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(
+        dest="command",
+        required=True
+    )
+    subparsers.add_parser("benchmark")
+    subparsers.add_parser("prune")
+    subparsers.add_parser("distill")
+    subparsers.add_parser("push_to_hub")
+    args = parser.parse_args()
+
+    if args.command == "benchmark":
+        benchmark(cfg)
+    elif args.command == "prune":
+        prune(cfg)
+    elif args.command == "distill":
+        distill(cfg)
 
 
 if __name__ == """__main__""":

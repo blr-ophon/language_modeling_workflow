@@ -49,7 +49,7 @@ def load_winogrande_depth_pruning(calibration_samples):
         answer_text = option1 if answer == "1" else option2
 
         example["text"] = (
-            f"sentence: {example["sentence"]}\n"
+            f"sentence: {example['sentence']}\n"
             f"option 1: {option1}\n"
             f"option 2: {option2}\n"
             f"answer: {answer}. {answer_text}"
@@ -79,7 +79,7 @@ def load_xwinograd_pt_depth_pruning(calibration_samples):
         answer_text = option1 if answer == "1" else option2
 
         example["text"] = (
-            f"sentence: {example["sentence"]}\n"
+            f"sentence: {example['sentence']}\n"
             f"option 1: {option1}\n"
             f"option 2: {option2}\n"
             f"answer: {answer}. {answer_text}"
