@@ -7,12 +7,21 @@ from tqdm import tqdm
 from transformers import DataCollatorWithPadding
 
 
-# TODO: make it accumulate sum inside the hook
-# TODO: Use l2 norm instead. It captures peaks better, whicha
-#       might be specialized neurons
+# NOTE: Using the model.model() approach might have differences between models
+# TODO: Allow optional use of mean absolute
 
 
-def width_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=False):
+class HookState:
+    """
+    Hooks will read 
+    """
+    def __init__(self):
+        self.attention_mask = None
+        self.batch_activation_sums = {}
+
+
+def width_prune(model, tokenizer, device, dataset, prune_ratio, batch_size,
+                max_length, keep_original=False):
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
     """
@@ -24,7 +33,7 @@ def width_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=Fa
         return tokenizer(
             example["text"],
             truncation=True,
-            max_length=1024,
+            max_length=max_length,
         )
     dataset = dataset.map(
         tokenize_example,
@@ -34,15 +43,17 @@ def width_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=Fa
 
     dataloader = DataLoader(
         dataset,
-        batch_size=1,
+        batch_size=batch_size,
         shuffle=True,
         collate_fn=collator,
     )
 
     weight_scores = compute_weight_scores(model)
     activation_scores = compute_activation_scores(model, dataloader, device)
-    final_scores = {k: weight_scores[k] * activation_scores
-                    for k, activation_scores in weight_scores.items()}
+    final_scores = {
+        k: weight_scores[k] * activation_scores[k]
+        for k in weight_scores
+    }
 
     n_layers = len(final_scores)
     n_pruned_neurons = int(prune_ratio * final_scores[0].shape[0])
@@ -54,15 +65,22 @@ def width_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=Fa
     return model
 
 
-def _setup_up_proj_hooks(model):
-    num_layers = len(model.model.layers)
-    mlp_hidden_activations = {}
+def _setup_up_proj_hooks(model, state):
     hooks = []
 
     def create_hook(layer_idx):
         def hook(module, input, output):
+            # Using input of the output layer to capture gated output of hidden layer
             input_tensor = input[0] if isinstance(input, tuple) else input
-            mlp_hidden_activations[layer_idx] = input_tensor
+
+            # Remove padding token activations
+            if state.attention_mask is None:
+                raise RuntimeError("Attention mask was not set before forward pass.")
+            valid_activations = input_tensor[state.attention_mask]
+
+            # [b,s,d] --> [d]. Result in FP32
+            batch_activation_sum = valid_activations.float().square().sum(dim=0)
+            state.batch_activation_sums[layer_idx] = batch_activation_sum
         return hook
 
     for i, layer in enumerate(model.model.layers):
@@ -70,17 +88,19 @@ def _setup_up_proj_hooks(model):
             layer.mlp.down_proj.register_forward_hook(create_hook(i))
         )
 
-    return hooks, mlp_hidden_activations, num_layers
+    return hooks 
 
 
 def compute_activation_scores(model, dataloader, device):
     """
-    Returns mean absolute activations per neuron across all valid tokens,
-    excluding padding tokens.
+    Returns RMS activations per neuron across all valid tokens,
+    Excludes padding tokens.
     """
-    hooks, mlp_hidden_activations, num_layers = _setup_up_proj_hooks(model)
+    hook_state = HookState()
+    hooks = _setup_up_proj_hooks(model, hook_state)
+    num_layers = len(model.model.layers)
 
-    activation_sums = {}
+    total_activation_sums = {}
     total_tokens = 0
 
     try:
@@ -90,34 +110,30 @@ def compute_activation_scores(model, dataloader, device):
 
             for batch in tqdm(dataloader, desc="Processing batches"):
                 inputs = {k: v.to(device) for k, v in batch.items()}
+                hook_state.attention_mask = inputs["attention_mask"].bool()
+
+                batch_tokens = hook_state.attention_mask.sum().item()
+                total_tokens += batch_tokens
+
                 model.model(
                     input_ids=inputs["input_ids"],
                     attention_mask=inputs["attention_mask"],
-                    use_cache=False,
                 )
 
-                attention_mask = inputs["attention_mask"].bool()
-
-                batch_tokens = attention_mask.sum().item()
-                total_tokens += batch_tokens
-
                 for layer_idx in range(num_layers):
-                    if layer_idx not in mlp_hidden_activations:
+                    if layer_idx not in hook_state.batch_activation_sums:
                         raise RuntimeError(
                             f"Layer {layer_idx} Hook failed."
                         )
 
-                    activations = mlp_hidden_activations[layer_idx]
-                    # Remove padding tokens activations
-                    valid_activations = activations[attention_mask]
-                    batch_activation_sum = valid_activations.abs().sum(dim=0)
+                    batch_activation_sum = hook_state.batch_activation_sums[layer_idx]
 
-                    if layer_idx not in activation_sums:
-                        activation_sums[layer_idx] = batch_activation_sum.clone()
+                    if layer_idx not in total_activation_sums:
+                        total_activation_sums[layer_idx] = batch_activation_sum.clone()
                     else:
-                        activation_sums[layer_idx] += batch_activation_sum
+                        total_activation_sums[layer_idx] += batch_activation_sum
 
-                mlp_hidden_activations.clear()
+                hook_state.batch_activation_sums.clear()
 
     finally:
         for hook in hooks:
@@ -127,7 +143,7 @@ def compute_activation_scores(model, dataloader, device):
         raise RuntimeError("No valid tokens found in the dataloader.")
 
     final_scores = {
-        layer_idx: activation_sums[layer_idx] / total_tokens
+        layer_idx: (total_activation_sums[layer_idx] / total_tokens).sqrt()
         for layer_idx in range(num_layers)
     }
 
@@ -135,6 +151,9 @@ def compute_activation_scores(model, dataloader, device):
 
 
 def compute_weight_scores(model):
+    """
+    Computer neuron weight scores
+    """
     n_layers = len(model.model.layers)
     importance_scores = {}
 
@@ -233,5 +252,3 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
     mlp.up_proj = new_up
     mlp.gate_proj = new_gate
     mlp.down_proj = new_down
-
-

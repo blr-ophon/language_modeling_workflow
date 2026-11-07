@@ -26,6 +26,7 @@ from width_pruning import width_prune
 
 # TODO: Command push model, benchmarks and logs to hub.
 # TODO: Allow teacher model to be in CPU (llama.cpp)
+# TODO: Change width to mlp prune and depth to layer prune
 
 
 def get_device():
@@ -51,6 +52,8 @@ def benchmark(cfg):
 
 def prune(cfg, ds):
     model_path = cfg["model"]
+    prune_cfg = cfg["prune"]
+
     device = get_device()
     model = AutoModelForCausalLM.from_pretrained(
         model_path,
@@ -65,12 +68,15 @@ def prune(cfg, ds):
     # DEPTH PRUNING
     ###########################################################################
 
-    pruned_model = depth_prune(model, tokenizer, device, ds, prune_ratio=0.5,
-                               keep_original=False)
+    pruned_model = depth_prune(
+        model, tokenizer, device, ds,
+        prune_ratio=prune_cfg["depth_prune_ratio"],
+        protected_ratio=prune_cfg["depth_protected_ratio"],
+        batch_size=prune_cfg["batch_size"],
+        max_length=prune_cfg["max_length"],
+        keep_original=False
+    )
     depth_result = (
-        "###################################################################\n"
-        "DEPTH PRUNING\n"
-        "###################################################################\n"
         f"Size after depth pruning: {get_num_parameters(pruned_model):,} "
         f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
     )
@@ -79,20 +85,22 @@ def prune(cfg, ds):
     # WIDTH PRUNING
     ###########################################################################
 
-    pruned_model = width_prune(model, tokenizer, device, ds, prune_ratio=0.4,
-                               keep_original=False)
-    print(
-        "###################################################################\n"
-        "WIDTH PRUNING\n"
-        "###################################################################\n"
-        f"Size after width pruning: {get_num_parameters(pruned_model):,} "
-        f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
-    )
+    if prune_cfg["depth_prune"]:
+        pruned_model = width_prune(
+            model, tokenizer, device, ds,
+            prune_ratio=prune_cfg["width_prune_ratio"],
+            batch_size=prune_cfg["batch_size"],
+            max_length=prune_cfg["max_length"],
+            keep_original=False
+        )
+
+    if prune_cfg["width_prune"]:
+        print(
+            f"Size after width pruning: {get_num_parameters(pruned_model):,} "
+            f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
+        )
 
     print(
-        "###################################################################\n"
-        "RESULT\n"
-        "###################################################################\n"
         f"Base model size: {base_model_size:,} ({base_model_size / 1e9:.1f}B)\n"
         f"Final model size: {get_num_parameters(pruned_model):,} "
         f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"

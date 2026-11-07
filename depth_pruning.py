@@ -10,7 +10,8 @@ from utils import print_sorted_importance
 # TODO: Put inside class DepthPruner and pass a config to it.
 
 
-def depth_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=False):
+def depth_prune(model, tokenizer, device, dataset, prune_ratio,
+                protected_ratio, batch_size, max_length, keep_original=False):
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
     """
@@ -22,7 +23,7 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=Fa
         return tokenizer(
             example["text"],
             truncation=True,
-            max_length=2048,
+            max_length=max_length,
         )
 
     dataset = dataset.map(
@@ -33,7 +34,7 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=Fa
 
     dataloader = DataLoader(
         dataset,
-        batch_size=1,
+        batch_size=batch_size,
         shuffle=True,
         collate_fn=collator,
     )
@@ -42,7 +43,7 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=Fa
         model, dataloader, device
     )
     print_sorted_importance(importance)
-    removed_layers = select_layers_depth_pruning(model, importance, prune_ratio, 0.1)
+    removed_layers = select_layers_depth_pruning(model, importance, prune_ratio, protected_ratio)
     print(f"Removing layers: {removed_layers}")
     pruned_model = remove_layers(model, removed_layers)
     return pruned_model
@@ -184,7 +185,6 @@ def calculate_layer_importance_cosine(model, dataloader, device):
             model.model(
                 input_ids=inputs["input_ids"],
                 attention_mask=inputs["attention_mask"],
-                use_cache=False,
             )
 
             # Calculate mean importance for each layer
