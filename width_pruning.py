@@ -84,11 +84,17 @@ def compute_activation_scores(model, dataloader, device):
     total_tokens = 0
 
     try:
-        model.eval()
-        with torch.no_grad():
+        with torch.inference_mode():
+            model.eval()
+            model.config.use_cache = False
+
             for batch in tqdm(dataloader, desc="Processing batches"):
                 inputs = {k: v.to(device) for k, v in batch.items()}
-                model(**inputs)
+                model.model(
+                    input_ids=inputs["input_ids"],
+                    attention_mask=inputs["attention_mask"],
+                    use_cache=False,
+                )
 
                 attention_mask = inputs["attention_mask"].bool()
 

@@ -24,6 +24,10 @@ from depth_pruning import depth_prune
 from width_pruning import width_prune
 
 
+# TODO: Command push model, benchmarks and logs to hub.
+# TODO: Allow teacher model to be in CPU (llama.cpp)
+
+
 def get_device():
     device = "cpu"
     if torch.accelerator.is_available():
@@ -45,7 +49,7 @@ def benchmark(cfg):
                   use_vllm)
 
 
-def prune(cfg):
+def prune(cfg, ds):
     model_path = cfg["model"]
     device = get_device()
     model = AutoModelForCausalLM.from_pretrained(
@@ -57,12 +61,6 @@ def prune(cfg):
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     base_model_size = get_num_parameters(model)
-
-    # model_evaluate(model, tokenizer, benchmark_tasks)
-    ds1 = load_winogrande_depth_pruning(calibration_samples=500)
-    ds2 = load_lambada_depth_pruning(calibration_samples=500)
-    ds3 = load_wikitext_pruning(calibration_samples=500)
-    ds = concatenate_datasets([ds1, ds2, ds3])
 
     # DEPTH PRUNING
     ###########################################################################
@@ -99,7 +97,7 @@ def prune(cfg):
         f"Final model size: {get_num_parameters(pruned_model):,} "
         f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
     )
-    # save_and_push_model(pruned_model, tokenizer, "./pruned_model")
+    save_and_push_model(pruned_model, tokenizer, "./pruned_model")
 
 
 def distill(cfg):
@@ -123,8 +121,14 @@ def main():
 
     if args.command == "benchmark":
         benchmark(cfg)
+
     elif args.command == "prune":
-        prune(cfg)
+        ds1 = load_winogrande_depth_pruning(calibration_samples=5)
+        ds2 = load_lambada_depth_pruning(calibration_samples=5)
+        ds3 = load_wikitext_pruning(calibration_samples=5)
+        ds = concatenate_datasets([ds1, ds2, ds3])
+        prune(cfg, ds)
+
     elif args.command == "distill":
         distill(cfg)
 

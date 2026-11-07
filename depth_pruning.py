@@ -8,7 +8,6 @@ from transformers import DataCollatorWithPadding
 from utils import print_sorted_importance
 
 # TODO: Put inside class DepthPruner and pass a config to it.
-# TODO: keep model or overwrite
 
 
 def depth_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=False):
@@ -34,7 +33,7 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio, keep_original=Fa
 
     dataloader = DataLoader(
         dataset,
-        batch_size=8,
+        batch_size=1,
         shuffle=True,
         collate_fn=collator,
     )
@@ -143,7 +142,7 @@ def batch_mean_importance(similarities, attention_mask, is_first_batch=False):
             print("Warning: layer generated non-finite similarity values.")
         return 0.0
 
-    return 1.0 - mean_similarity.item()
+    return 1.0 - mean_similarity
 
 
 def setup_layer_hooks(model):
@@ -174,11 +173,19 @@ def calculate_layer_importance_cosine(model, dataloader, device):
 
     layer_importance_log = {i: [] for i in range(num_layers)}
 
-    with torch.no_grad():
+    with torch.inference_mode():
+        model.eval()
+        model.config.use_cache = False
+
         for batch_idx, batch in enumerate(tqdm(dataloader, desc="Processing batches")):
             # Send batch to device then to model
             inputs = {k: v.to(device) for k, v in batch.items()}
-            model(**inputs)
+
+            model.model(
+                input_ids=inputs["input_ids"],
+                attention_mask=inputs["attention_mask"],
+                use_cache=False,
+            )
 
             # Calculate mean importance for each layer
             for layer_idx in range(num_layers):
@@ -200,10 +207,13 @@ def calculate_layer_importance_cosine(model, dataloader, device):
 
     final_scores = {}
     for layer_idx, scores in layer_importance_log.items():
-        valid_scores = [s for s in scores if np.isfinite(s)]
-        if not valid_scores:
+        scores = torch.stack(scores)
+
+        valid_scores = scores[torch.isfinite(scores)]
+
+        if valid_scores.numel() == 0:
             raise RuntimeError(f"Layer {layer_idx} not captured. Hook failed.")
-        else:
-            final_scores[layer_idx] = np.mean(valid_scores)
+
+        final_scores[layer_idx] = valid_scores.mean().item()
 
     return final_scores
