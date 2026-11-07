@@ -68,24 +68,25 @@ def prune(cfg, ds):
     # DEPTH PRUNING
     ###########################################################################
 
-    pruned_model = depth_prune(
-        model, tokenizer, device, ds,
-        prune_ratio=prune_cfg["depth_prune_ratio"],
-        protected_ratio=prune_cfg["depth_protected_ratio"],
-        batch_size=prune_cfg["batch_size"],
-        max_length=prune_cfg["max_length"],
-        keep_original=False
-    )
-    depth_result = (
-        f"Size after depth pruning: {get_num_parameters(pruned_model):,} "
-        f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
-    )
-    print(depth_result)
+    if prune_cfg["depth_prune"]:
+        pruned_model = depth_prune(
+            model, tokenizer, device, ds,
+            prune_ratio=prune_cfg["depth_prune_ratio"],
+            protected_ratio=prune_cfg["depth_protected_ratio"],
+            batch_size=prune_cfg["batch_size"],
+            max_length=prune_cfg["max_length"],
+            keep_original=False
+        )
+        depth_result = (
+            f"Size after depth pruning: {get_num_parameters(pruned_model):,} "
+            f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
+        )
+        print(depth_result)
 
     # WIDTH PRUNING
     ###########################################################################
 
-    if prune_cfg["depth_prune"]:
+    if prune_cfg["width_prune"]:
         pruned_model = width_prune(
             model, tokenizer, device, ds,
             prune_ratio=prune_cfg["width_prune_ratio"],
@@ -94,7 +95,6 @@ def prune(cfg, ds):
             keep_original=False
         )
 
-    if prune_cfg["width_prune"]:
         print(
             f"Size after width pruning: {get_num_parameters(pruned_model):,} "
             f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
@@ -105,7 +105,7 @@ def prune(cfg, ds):
         f"Final model size: {get_num_parameters(pruned_model):,} "
         f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
     )
-    save_and_push_model(pruned_model, tokenizer, "./pruned_model")
+    # save_and_push_model(pruned_model, tokenizer, "./pruned_model")
 
 
 def distill(cfg):

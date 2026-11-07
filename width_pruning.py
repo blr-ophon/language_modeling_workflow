@@ -98,17 +98,20 @@ def compute_activation_scores(model, dataloader, device):
     """
     hook_state = HookState()
     hooks = _setup_up_proj_hooks(model, hook_state)
+    hooks = []
     num_layers = len(model.model.layers)
 
     total_activation_sums = {}
     total_tokens = 0
 
     try:
+
         with torch.inference_mode():
             model.eval()
             model.config.use_cache = False
 
             for batch in tqdm(dataloader, desc="Processing batches"):
+
                 inputs = {k: v.to(device) for k, v in batch.items()}
                 hook_state.attention_mask = inputs["attention_mask"].bool()
 
@@ -117,7 +120,7 @@ def compute_activation_scores(model, dataloader, device):
 
                 model.model(
                     input_ids=inputs["input_ids"],
-                    attention_mask=inputs["attention_mask"],
+                    attention_mask=inputs["attention_mask"].bool(),
                 )
 
                 for layer_idx in range(num_layers):
@@ -203,19 +206,24 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
     # W_up and W_gate are (hidden_dim, d_model)
     # We remove row (neuron_idx) in W_up and W_gate and column (neuron_idx) in W_down
 
-    removed_neurons_idx = torch.tensor(neuron_idx_list)
-    removed_neurons_mask = torch.ones(W_up.size(0), dtype=torch.bool)
+    accelerator = W_up.device
+
+    removed_neurons_idx = neuron_idx_list.detach().clone().to(accelerator)
+    removed_neurons_mask = torch.ones(W_up.size(0), device=accelerator,
+                                      dtype=torch.bool)
     removed_neurons_mask[removed_neurons_idx] = False
 
-    W_up = W_up[removed_neurons_mask, :]
-    W_gate = W_gate[removed_neurons_mask, :]
-    W_down = W_down[:, removed_neurons_mask]
+    # Create copies pf weights on CPU
+
+    W_up = W_up[removed_neurons_mask, :].cpu()
+    W_gate = W_gate[removed_neurons_mask, :].cpu()
+    W_down = W_down[:, removed_neurons_mask].cpu()
 
     new_up = nn.Linear(
         up_proj.in_features,
         W_up.shape[0],
         bias=up_proj.bias is not None,
-        device=W_up.device,
+        device="cpu",
         dtype=W_up.dtype
     )
 
@@ -223,7 +231,7 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
         gate_proj.in_features,
         W_gate.shape[0],
         bias=gate_proj.bias is not None,
-        device=W_gate.device,
+        device="cpu",
         dtype=W_gate.dtype
     )
 
@@ -231,7 +239,7 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
         W_down.shape[1],
         down_proj.out_features,
         bias=down_proj.bias is not None,
-        device=W_down.device,
+        device="cpu",
         dtype=W_down.dtype
     )
 
@@ -252,3 +260,12 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
     mlp.up_proj = new_up
     mlp.gate_proj = new_gate
     mlp.down_proj = new_down
+
+    # Unload previous weights from accelerator and switch to new ones
+
+    del up_proj, gate_proj, down_proj
+    del W_up, W_gate, W_down
+
+    mlp.up_proj = mlp.up_proj.to(accelerator)
+    mlp.gate_proj = mlp.gate_proj.to(accelerator)
+    mlp.down_proj = mlp.down_proj.to(accelerator)
