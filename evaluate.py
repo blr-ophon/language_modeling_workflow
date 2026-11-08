@@ -8,10 +8,12 @@ from lm_eval.models.vllm_causallms import VLLM
 import lm_eval
 from tabulate import tabulate
 from numbers import Real
+import wandb
 
+# TODO: max_model_lan and gpu_memory_utilization to config.yml
 
 def full_evaluate(model_path, tokenizer, device, benchmark_tasks, use_vllm,
-                  batch_size="auto", max_model_len=2048):
+                  batch_size="auto", max_model_len=2048, wandb_run=None):
     if use_vllm:
         vllm_engine, lm_eval_results = run_benchmarks_vllm(
             model_path, tokenizer, benchmark_tasks
@@ -31,7 +33,9 @@ def full_evaluate(model_path, tokenizer, device, benchmark_tasks, use_vllm,
     if use_vllm:
         _unload_vllm_model(vllm_engine)
 
-    print_results(lm_eval_results, speed_results)
+    output_results(lm_eval_results, speed_results, wandb_run)
+
+    return lm_eval_results, speed_results
 
 
 def measure_inference_time(model, tokenizer, device, use_vllm=False, max_new_tokens=100):
@@ -93,13 +97,11 @@ def measure_inference_time(model, tokenizer, device, use_vllm=False, max_new_tok
     }
 
 
-
-
 def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks,
                         batch_size="auto", max_model_len=2048):
     model_vllm = VLLM(
         pretrained=model_path,
-        gpu_memory_utilization=0.85,
+        gpu_memory_utilization=0.80,
         # Disables CUDA graphs. Faster startup, slower inference
         # enforce_eager=True,
         max_model_len=max_model_len,
@@ -141,8 +143,12 @@ def run_benchmarks(model_path, tokenizer, benchmark_tasks,
     return model, lm_eval_results
 
 
-def print_results(lm_eval_results, speed_results):
+def output_results(lm_eval_results, speed_results, wandb_run=None):
     rows = []
+    wandb_metrics = {}
+    benchmark_data = {}
+    metric_names = []
+
     for task, metrics in lm_eval_results["results"].items():
         score_metrics = {
             key: value
@@ -153,11 +159,13 @@ def print_results(lm_eval_results, speed_results):
             and not key.endswith("_stderr,none")
         }
 
-        if score_metrics:
-            for metric, value in score_metrics.items():
-                rows.append([task, metric, f"{value:.4f}"])
-        else:
-            rows.append([task, "N/A", "N/A"])
+        benchmark_data[task] = score_metrics
+
+        for metric, value in score_metrics.items():
+            if metric not in metric_names:
+                metric_names.append(metric)
+
+            rows.append([task, metric, f"{value:.4f}"])
 
         print(f"\nRaw metrics for {task}: {metrics}")
 
@@ -168,9 +176,29 @@ def print_results(lm_eval_results, speed_results):
         tablefmt="github",
     ))
 
+    latency = speed_results["latency_per_token_ms"]
+    throughput = speed_results["tokens_per_second"]
+
     print("\n=== Inference Speed ===")
-    print(f"Latency per token: {speed_results['latency_per_token_ms']:.2f} ms")
-    print(f"Throughput: {speed_results['tokens_per_second']:.2f} tokens/s")
+    print(f"Latency per token: {latency:.2f} ms")
+    print(f"Throughput: {throughput:.2f} tokens/s")
+
+    if wandb_run:
+        wandb_metrics["inference/latency_per_token_ms"] = latency
+        wandb_metrics["inference/tokens_per_second"] = throughput
+
+        table = wandb.Table(
+            columns=["benchmark"] + metric_names
+        )
+
+        for task, metrics in benchmark_data.items():
+            table.add_data(
+                task,
+                *[metrics.get(metric) for metric in metric_names]
+            )
+
+        wandb_run.log(wandb_metrics)
+        wandb_run.log({"benchmark/results_table": table})
 
 
 def _unload_vllm_model(vllm_engine):

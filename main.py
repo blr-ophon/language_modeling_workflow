@@ -1,15 +1,8 @@
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from datasets import concatenate_datasets, DatasetDict
+from datasets import concatenate_datasets
 from transformers import AutoModelForCausalLM, AutoTokenizer
-import lm_eval
-from lm_eval import evaluator
-from lm_eval.models.huggingface import HFLM
-from lm_eval.models.vllm_causallms import VLLM
-import time
+import wandb
 import argparse
-import tabulate
 import yaml
 from evaluate import full_evaluate
 from utils import (
@@ -23,10 +16,13 @@ from my_data import (
 from depth_pruning import depth_prune
 from width_pruning import width_prune
 
-
 # TODO: Command push model, benchmarks and logs to hub.
 # TODO: Allow teacher model to be in CPU (llama.cpp)
 # TODO: Change width to mlp prune and depth to layer prune
+# TODO: Turn this workflow into a module so that you can 
+#       easily run it on notebooks if needed
+# TODO: Assert last modified checkpoint is used if logging to
+#       a previous run. Same for continued finetuning.
 
 
 def get_device():
@@ -36,7 +32,7 @@ def get_device():
     return device
 
 
-def benchmark(cfg):
+def benchmark(cfg, wandb_run=None):
     model_path = cfg["model"]
     benchmark_cfg = cfg["benchmark"]
     device = get_device()
@@ -47,7 +43,7 @@ def benchmark(cfg):
 
     use_vllm = benchmark_cfg["use_vllm"]
     full_evaluate(model_path, tokenizer, device, benchmark_cfg["tasks"],
-                  use_vllm)
+                  use_vllm, wandb_run=wandb_run)
 
 
 def prune(cfg, ds):
@@ -105,7 +101,7 @@ def prune(cfg, ds):
         f"Final model size: {get_num_parameters(pruned_model):,} "
         f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
     )
-    # save_and_push_model(pruned_model, tokenizer, "./pruned_model")
+    save_and_push_model(pruned_model, tokenizer, "./pruned_model")
 
 
 def distill(cfg):
@@ -113,9 +109,6 @@ def distill(cfg):
 
 
 def main():
-    with open("config.yml", "r") as file:
-        cfg = yaml.safe_load(file)
-
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(
         dest="command",
@@ -127,18 +120,54 @@ def main():
     subparsers.add_parser("push_to_hub")
     args = parser.parse_args()
 
+    # Open config file
+
+    with open("config.yml", "r") as file:
+        cfg = yaml.safe_load(file)
+
+    # Wandb
+
+    wandb_cfg = cfg["wandb"]
+    wandb_run = None
+
+    if wandb_cfg["log_to_wandb"]:
+        wandb.login()
+
+        if wandb_cfg["from_previous_run"]:
+            wandb_run = wandb.init(
+                entity=wandb_cfg["entity"],
+                project=wandb_cfg["project"],
+                id=wandb_cfg["previous_run_id"],
+                resume="must",
+                allow_val_change=True
+            )
+
+        else:
+            wandb_run = wandb.init(
+                entity=wandb_cfg["entity"],
+                project=wandb_cfg["project"],
+                notes=wandb_cfg["notes"],
+                config={"model": cfg["model"]},
+            )
+
+    # Execute cmd commands
+
     if args.command == "benchmark":
-        benchmark(cfg)
+        benchmark(cfg, wandb_run)
 
     elif args.command == "prune":
-        ds1 = load_winogrande_depth_pruning(calibration_samples=5)
-        ds2 = load_lambada_depth_pruning(calibration_samples=5)
-        ds3 = load_wikitext_pruning(calibration_samples=5)
+        ds1 = load_winogrande_depth_pruning(calibration_samples=50)
+        ds2 = load_lambada_depth_pruning(calibration_samples=50)
+        ds3 = load_wikitext_pruning(calibration_samples=50)
         ds = concatenate_datasets([ds1, ds2, ds3])
         prune(cfg, ds)
+        wandb_run.config.update({
+            "prune_config": cfg["prune"]
+        })
 
     elif args.command == "distill":
         distill(cfg)
+        wandb_run.config.update(cfg["distill"])
 
 
 if __name__ == """__main__""":
