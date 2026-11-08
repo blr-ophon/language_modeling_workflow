@@ -1,7 +1,8 @@
 import torch
 import time
 import gc
-from transformers import AutoModelForCausalLM
+import pandas as pd
+from transformers import AutoModelForCausalLM, AutoTokenizer
 from vllm import SamplingParams
 from lm_eval.models.huggingface import HFLM
 from lm_eval.models.vllm_causallms import VLLM
@@ -9,14 +10,29 @@ import lm_eval
 from tabulate import tabulate
 from numbers import Real
 import wandb
+from utils import save_benchmark_csv
+
 
 # TODO: max_model_lan and gpu_memory_utilization to config.yml
 
-def full_evaluate(model_path, tokenizer, device, benchmark_tasks, use_vllm,
-                  batch_size="auto", max_model_len=2048, wandb_run=None):
+
+def full_evaluate(cfg, device, output_path=None, wandb_run=None):
+
+    model_path = cfg["model"]
+    benchmark_cfg = cfg["benchmark"]
+    use_vllm = benchmark_cfg["use_vllm"]
+    benchmark_tasks = benchmark_cfg["tasks"]
+
+    tokenizer = AutoTokenizer.from_pretrained(model_path)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
     if use_vllm:
+        gpu_memory_utilization = benchmark_cfg["vllm_gpu_memory_utilization"]
+
         vllm_engine, lm_eval_results = run_benchmarks_vllm(
-            model_path, tokenizer, benchmark_tasks
+            model_path, tokenizer, benchmark_tasks,
+            gpu_memory_utilization=gpu_memory_utilization
         )
         model = vllm_engine.model
 
@@ -33,7 +49,8 @@ def full_evaluate(model_path, tokenizer, device, benchmark_tasks, use_vllm,
     if use_vllm:
         _unload_vllm_model(vllm_engine)
 
-    output_results(lm_eval_results, speed_results, wandb_run)
+    output_results(lm_eval_results, speed_results,
+                   output_path=output_path, wandb_run=wandb_run)
 
     return lm_eval_results, speed_results
 
@@ -98,10 +115,11 @@ def measure_inference_time(model, tokenizer, device, use_vllm=False, max_new_tok
 
 
 def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks,
-                        batch_size="auto", max_model_len=2048):
+                        batch_size="auto", max_model_len=2048,
+                        gpu_memory_utilization=0.8):
     model_vllm = VLLM(
         pretrained=model_path,
-        gpu_memory_utilization=0.80,
+        gpu_memory_utilization=gpu_memory_utilization,
         # Disables CUDA graphs. Faster startup, slower inference
         # enforce_eager=True,
         max_model_len=max_model_len,
@@ -143,7 +161,8 @@ def run_benchmarks(model_path, tokenizer, benchmark_tasks,
     return model, lm_eval_results
 
 
-def output_results(lm_eval_results, speed_results, wandb_run=None):
+def output_results(lm_eval_results, speed_results,
+                   output_path=None, wandb_run=None):
     rows = []
     wandb_metrics = {}
     benchmark_data = {}
@@ -176,6 +195,15 @@ def output_results(lm_eval_results, speed_results, wandb_run=None):
         tablefmt="github",
     ))
 
+    benchmark_table = (
+        pd.DataFrame.from_dict(benchmark_data, orient="index")
+        .rename_axis("benchmark")
+        .reset_index()
+    )
+
+    # Save CSV
+    benchmark_table.to_csv("benchmark_results.csv", index=False)
+
     latency = speed_results["latency_per_token_ms"]
     throughput = speed_results["tokens_per_second"]
 
@@ -184,21 +212,20 @@ def output_results(lm_eval_results, speed_results, wandb_run=None):
     print(f"Throughput: {throughput:.2f} tokens/s")
 
     if wandb_run:
-        wandb_metrics["inference/latency_per_token_ms"] = latency
-        wandb_metrics["inference/tokens_per_second"] = throughput
-
-        table = wandb.Table(
-            columns=["benchmark"] + metric_names
-        )
-
-        for task, metrics in benchmark_data.items():
-            table.add_data(
-                task,
-                *[metrics.get(metric) for metric in metric_names]
-            )
+        wandb_metrics = {
+            "inference/latency_per_token_ms": latency,
+            "inference/tokens_per_second": throughput,
+        }
 
         wandb_run.log(wandb_metrics)
-        wandb_run.log({"benchmark/results_table": table})
+        wandb_run.log({
+            "benchmark/results_table": wandb.Table(
+                dataframe=benchmark_table
+            )
+        })
+
+    if output_path is not None:
+        save_benchmark_csv(benchmark_table, output_path)
 
 
 def _unload_vllm_model(vllm_engine):

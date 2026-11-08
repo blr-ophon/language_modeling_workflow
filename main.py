@@ -1,20 +1,16 @@
 import torch
 from datasets import concatenate_datasets
-from transformers import AutoModelForCausalLM, AutoTokenizer
 import wandb
 import argparse
 import yaml
+from pathlib import Path
 from evaluate import full_evaluate
-from utils import (
-    generate_text, save_and_push_model,
-    get_num_parameters
-)
+from utils import create_output_folder
 from my_data import (
     load_winogrande_depth_pruning, load_xwinograd_pt_depth_pruning,
     load_lambada_depth_pruning, load_wikitext_pruning
     )
-from depth_pruning import depth_prune
-from width_pruning import width_prune
+from pruning_pipeline import  prune_model
 
 # TODO: Command push model, benchmarks and logs to hub.
 # TODO: Allow teacher model to be in CPU (llama.cpp)
@@ -23,6 +19,9 @@ from width_pruning import width_prune
 #       easily run it on notebooks if needed
 # TODO: Assert last modified checkpoint is used if logging to
 #       a previous run. Same for continued finetuning.
+# TODO: Meticulously document everything, putting paper reference
+#       when needed.
+# TODO: checksum and model size
 
 
 def get_device():
@@ -30,78 +29,6 @@ def get_device():
     if torch.accelerator.is_available():
         device = torch.accelerator.current_accelerator()
     return device
-
-
-def benchmark(cfg, wandb_run=None):
-    model_path = cfg["model"]
-    benchmark_cfg = cfg["benchmark"]
-    device = get_device()
-
-    tokenizer = AutoTokenizer.from_pretrained(model_path)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-
-    use_vllm = benchmark_cfg["use_vllm"]
-    full_evaluate(model_path, tokenizer, device, benchmark_cfg["tasks"],
-                  use_vllm, wandb_run=wandb_run)
-
-
-def prune(cfg, ds):
-    model_path = cfg["model"]
-    prune_cfg = cfg["prune"]
-
-    device = get_device()
-    model = AutoModelForCausalLM.from_pretrained(
-        model_path,
-        device_map="auto"
-    )
-
-    tokenizer = AutoTokenizer.from_pretrained(model_path)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    base_model_size = get_num_parameters(model)
-
-    # DEPTH PRUNING
-    ###########################################################################
-
-    if prune_cfg["depth_prune"]:
-        pruned_model = depth_prune(
-            model, tokenizer, device, ds,
-            prune_ratio=prune_cfg["depth_prune_ratio"],
-            protected_ratio=prune_cfg["depth_protected_ratio"],
-            batch_size=prune_cfg["batch_size"],
-            max_length=prune_cfg["max_length"],
-            keep_original=False
-        )
-        depth_result = (
-            f"Size after depth pruning: {get_num_parameters(pruned_model):,} "
-            f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
-        )
-        print(depth_result)
-
-    # WIDTH PRUNING
-    ###########################################################################
-
-    if prune_cfg["width_prune"]:
-        pruned_model = width_prune(
-            model, tokenizer, device, ds,
-            prune_ratio=prune_cfg["width_prune_ratio"],
-            batch_size=prune_cfg["batch_size"],
-            max_length=prune_cfg["max_length"],
-            keep_original=False
-        )
-
-        print(
-            f"Size after width pruning: {get_num_parameters(pruned_model):,} "
-            f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
-        )
-
-    print(
-        f"Base model size: {base_model_size:,} ({base_model_size / 1e9:.1f}B)\n"
-        f"Final model size: {get_num_parameters(pruned_model):,} "
-        f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
-    )
-    save_and_push_model(pruned_model, tokenizer, "./pruned_model")
 
 
 def distill(cfg):
@@ -125,12 +52,29 @@ def main():
     with open("config.yml", "r") as file:
         cfg = yaml.safe_load(file)
 
+    # Local path and device
+
+    output_path = None
+
+    local_save_cfg = cfg["local_save"]
+    if local_save_cfg["overwrite"]:
+        pass
+        # TODO:
+
+    if local_save_cfg["enabled"]:
+        output_path = create_output_folder(
+            f"./out/{local_save_cfg['name']}",
+            local_save_cfg["overwrite"]
+        )
+
+    device = get_device()
+
     # Wandb
 
-    wandb_cfg = cfg["wandb"]
     wandb_run = None
 
-    if wandb_cfg["log_to_wandb"]:
+    wandb_cfg = cfg["wandb"]
+    if wandb_cfg["enable_wandb"]:
         wandb.login()
 
         if wandb_cfg["from_previous_run"]:
@@ -147,20 +91,23 @@ def main():
                 entity=wandb_cfg["entity"],
                 project=wandb_cfg["project"],
                 notes=wandb_cfg["notes"],
-                config={"model": cfg["model"]},
+                # config={"model": cfg["model"]},
             )
 
     # Execute cmd commands
 
     if args.command == "benchmark":
-        benchmark(cfg, wandb_run)
+        full_evaluate(cfg, device, output_path, wandb_run=wandb_run)
 
     elif args.command == "prune":
         ds1 = load_winogrande_depth_pruning(calibration_samples=50)
         ds2 = load_lambada_depth_pruning(calibration_samples=50)
         ds3 = load_wikitext_pruning(calibration_samples=50)
         ds = concatenate_datasets([ds1, ds2, ds3])
-        prune(cfg, ds)
+        prune_model(cfg, device, ds, output_path, wandb_run)
+
+        prune_cfg = cfg["prune"]
+        prune_cfg["from model"] = cfg["model"]
         wandb_run.config.update({
             "prune_config": cfg["prune"]
         })

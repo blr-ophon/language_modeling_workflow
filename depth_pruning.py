@@ -15,6 +15,8 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio,
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
     """
+    original_layer_types = model.config.layer_types.copy()
+
     if keep_original:
         # NOTE: This will keep the new model in the same device as original
         model = copy.deepcopy(model)
@@ -43,9 +45,19 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio,
         model, dataloader, device
     )
     print_sorted_importance(importance)
-    removed_layers = select_layers_depth_pruning(model, importance, prune_ratio, protected_ratio)
-    print(f"Removing layers: {removed_layers}")
-    pruned_model = remove_layers(model, removed_layers)
+    removed_layers_idx = select_layers_depth_pruning(model, importance, prune_ratio, protected_ratio)
+    print(f"Removing layers: {removed_layers_idx}")
+    pruned_model = remove_layers(model, removed_layers_idx)
+
+    # Update config
+    kept_layer_indices = [
+        i for i in range(len(original_layer_types))
+        if i not in removed_layers_idx
+    ]
+    pruned_model.config.num_hidden_layers = len(pruned_model.model.layers)
+    pruned_model.config.layer_types = [
+        original_layer_types[i] for i in kept_layer_indices
+    ]
     return pruned_model
 
 
