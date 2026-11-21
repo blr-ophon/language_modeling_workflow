@@ -12,6 +12,7 @@ from my_data import (
     )
 from pruning_pipeline import prune_model
 from distill import distill_pipeline
+from fine_tune import fine_tune
 
 
 # TODO: Command push model, benchmarks and logs to hub.
@@ -50,6 +51,7 @@ def main():
     subparsers.add_parser("distill")
     subparsers.add_parser("push_to_hub")
     subparsers.add_parser("build_ppl_task")
+    subparsers.add_parser("sft")
     args = parser.parse_args()
 
     # Open config file
@@ -124,6 +126,10 @@ def main():
     elif args.command == "build_ppl_task":
         train_ds, _ = load_cosmopedia_distill(500)
         build_custom_ppl_task(train_ds, "cosmopedia_ppl_custom")
+
+    elif args.command == "sft":
+        train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
+        fine_tune(cfg, device, train_ds, eval_ds, wandb_run)
 
 
 if __name__ == """__main__""":
