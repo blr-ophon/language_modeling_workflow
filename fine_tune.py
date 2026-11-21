@@ -1,0 +1,117 @@
+import os
+import yaml
+import torch
+from trl import SFTConfig, SFTTrainer
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+
+def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
+    """
+    Fine-tune model using custom training configuration and kernels
+    """
+    model_path = cfg["model"]
+    fine_tune_cfg = cfg["sft"]
+
+    output_path = fine_tune_cfg["output_path"]
+    last_checkpoint = fine_tune_cfg["last_checkpoint"]
+    epochs = fine_tune_cfg["epochs"]
+    train_batch_size = fine_tune_cfg["train_batch_size"]
+    eval_batch_size = fine_tune_cfg["eval_batch_size"]
+    eval_steps = fine_tune_cfg["eval_steps"]
+    gradient_accumulation_steps = fine_tune_cfg["gradient_accumulation_steps"]
+
+    learning_rate = float(fine_tune_cfg["learning_rate"])
+    optimizer = fine_tune_cfg["optimizer"]
+    weight_decay = fine_tune_cfg["weight_decay"]
+    warmup_steps = fine_tune_cfg["warmup_steps"]
+    max_length = fine_tune_cfg["max_length"]
+
+    is_bf16 = fine_tune_cfg["is_bf16"]
+    gradient_checkpointing = fine_tune_cfg["gradient_checkpointing"]
+    empty_cache_steps = fine_tune_cfg["empty_cache_steps"]
+
+    save_steps = fine_tune_cfg["save_steps"]
+    save_total_limit = fine_tune_cfg["save_total_limit"]
+    logging_steps = fine_tune_cfg["logging_steps"]
+    last_checkpoint = fine_tune_cfg["last_checkpoint"]
+
+    liger_kernels = fine_tune_cfg["liger_kernels"]
+
+    # Load model
+    model = AutoModelForCausalLM.from_pretrained(
+        model_path,
+        torch_dtype="auto",
+        device_map=device,
+    )
+    if gradient_checkpointing:
+        # Disable KV cache
+        model.config.use_cache = False
+
+    # Dtype and quantization handling. TODO
+    print("Parameter dtypes:", {
+        p.dtype for p in model.parameters()
+    })
+
+    print("Quantized:", getattr(model, "is_quantized", False))
+
+    kwargs = dict(
+        packing=False,
+        max_length=max_length,
+        use_liger_kernel=liger_kernels,
+        bf16=is_bf16,
+        fp16=(not is_bf16),
+
+        output_dir=f"{output_path}/checkpoints",
+
+        num_train_epochs=epochs,
+        warmup_steps=warmup_steps,
+        optim=optimizer,
+        weight_decay=weight_decay,
+        learning_rate=learning_rate,       # Recommended in qlora paper for
+                                           # models below 33B.
+        # Data preloading
+        dataloader_pin_memory=True,
+        dataloader_num_workers=4,
+        remove_unused_columns=True,
+
+        # Evaluation, saving and logging
+        # Batch size of 16 and this dataset gives around 75 steps total
+        eval_strategy="no",
+        eval_steps=eval_steps,
+        save_strategy="steps",
+        save_steps=save_steps,
+        save_total_limit=save_total_limit,
+        logging_strategy="steps",
+        logging_steps=logging_steps,
+        report_to="wandb" if wandb_run is not None else "none",
+
+        # Effective batch size = batch_size * accumulation_steps
+        per_device_train_batch_size=train_batch_size,
+        per_device_eval_batch_size=eval_batch_size,
+        gradient_accumulation_steps=gradient_accumulation_steps,
+        gradient_checkpointing=gradient_checkpointing,
+
+        # torch_compile=True,
+        # torch_compile_backend="inductor",
+
+        completion_only_loss=True
+    )
+
+    if empty_cache_steps is not None:
+        kwargs["torch_empty_cache_steps"] = empty_cache_steps
+
+    training_args = SFTConfig(**kwargs)
+
+    trainer = SFTTrainer(
+        args=training_args,
+        model=model,
+        # peft_config=model.peft_config,
+
+        train_dataset=train_dataset,
+        eval_dataset=eval_dataset,
+
+        # use_cache=False,
+    )
+
+    trainer.train(resume_from_checkpoint=last_checkpoint)
+    trainer.save_model(output_path)
