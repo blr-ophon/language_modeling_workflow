@@ -4,13 +4,15 @@ import wandb
 import argparse
 import yaml
 from pathlib import Path
-from evaluate import full_evaluate
+from evaluate import full_evaluate, build_custom_ppl_task, load_custom_ppl_task
 from utils import create_output_folder
 from my_data import (
     load_winogrande_depth_pruning, load_xwinograd_pt_depth_pruning,
-    load_lambada_depth_pruning, load_wikitext_pruning
+    load_lambada_depth_pruning, load_wikitext_pruning, load_cosmopedia_distill
     )
-from pruning_pipeline import  prune_model
+from pruning_pipeline import prune_model
+from distill import distill_pipeline
+
 
 # TODO: Command push model, benchmarks and logs to hub.
 # TODO: Allow teacher model to be in CPU (llama.cpp)
@@ -21,7 +23,9 @@ from pruning_pipeline import  prune_model
 #       a previous run. Same for continued finetuning.
 # TODO: Meticulously document everything, putting paper reference
 #       when needed.
-# TODO: checksum and model size
+# TODO: Put dataset length as parameter to know how many samples
+#       were used.
+#       Put dataset information in prune_config, distill_config etc
 
 
 def get_device():
@@ -45,6 +49,7 @@ def main():
     subparsers.add_parser("prune")
     subparsers.add_parser("distill")
     subparsers.add_parser("push_to_hub")
+    subparsers.add_parser("build_ppl_task")
     args = parser.parse_args()
 
     # Open config file
@@ -57,9 +62,6 @@ def main():
     output_path = None
 
     local_save_cfg = cfg["local_save"]
-    if local_save_cfg["overwrite"]:
-        pass
-        # TODO:
 
     if local_save_cfg["enabled"]:
         output_path = create_output_folder(
@@ -108,13 +110,20 @@ def main():
 
         prune_cfg = cfg["prune"]
         prune_cfg["from model"] = cfg["model"]
-        wandb_run.config.update({
-            "prune_config": cfg["prune"]
-        })
+        if wandb_run:
+            wandb_run.config.update({
+                "prune_config": cfg["prune"]
+            })
 
     elif args.command == "distill":
-        distill(cfg)
-        wandb_run.config.update(cfg["distill"])
+        train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
+        distill_pipeline(cfg, device, device, train_ds, eval_ds, output_path, wandb_run)
+        if wandb_run:
+            wandb_run.config.update(cfg["distill"])
+
+    elif args.command == "build_ppl_task":
+        train_ds, _ = load_cosmopedia_distill(500)
+        build_custom_ppl_task(train_ds, "cosmopedia_ppl_custom")
 
 
 if __name__ == """__main__""":

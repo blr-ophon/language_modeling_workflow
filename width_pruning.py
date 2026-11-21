@@ -12,9 +12,6 @@ from transformers import DataCollatorWithPadding
 
 
 class HookState:
-    """
-    Hooks will read 
-    """
     def __init__(self):
         self.attention_mask = None
         self.batch_activation_sums = {}

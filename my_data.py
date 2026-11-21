@@ -1,4 +1,47 @@
 from datasets import load_dataset, concatenate_datasets
+from huggingface_hub import HfApi
+from datasets import get_dataset_config_names, load_dataset, Dataset
+
+
+# TODO: remove seeds
+
+
+def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
+    # Loads with streaming to avoid downloading the entire dataset.
+    subsets = ["stories", "wikihow", "openstax", "web_samples_v1"]
+
+    ds_subsets = []
+    for subset in subsets:
+        ds = load_dataset(
+            "HuggingFaceTB/cosmopedia",
+            subset,
+            split="train",
+            streaming=True,
+        )
+        ds = ds.shuffle(seed=42).take(samples_per_subset)
+        ds_subsets.append(ds)
+    ds = concatenate_datasets(ds_subsets)
+    
+    # From iterable dataset (streaming) to normal dataset
+    ds = Dataset.from_list(list(ds))
+    ds = ds.remove_columns(
+        [col for col in ds.column_names if col != "text"]
+    )
+
+    train_ds, eval_ds = (None, None)
+
+    if eval_ds_ratio:
+        ds = ds.train_test_split(
+            test_size=eval_ds_ratio,
+            seed=42
+        )
+        train_ds = ds["train"]
+        eval_ds = ds["test"]
+
+    else:
+        train_ds = ds
+
+    return train_ds, eval_ds
 
 
 def load_wikitext_pruning(calibration_samples):
@@ -114,5 +157,5 @@ def load_alpaca(calibration_samples):
 
 
 if __name__ == """__main__""":
-    ds = load_wikitext_pruning(100)
+    ds = load_cosmopedia_distill(500)
     breakpoint()

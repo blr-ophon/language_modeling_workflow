@@ -3,17 +3,21 @@ import time
 import gc
 import pandas as pd
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from datasets import load_from_disk
 from vllm import SamplingParams
 from lm_eval.models.huggingface import HFLM
 from lm_eval.models.vllm_causallms import VLLM
+from lm_eval.tasks import TaskManager
 import lm_eval
 from tabulate import tabulate
 from numbers import Real
 import wandb
 from utils import save_benchmark_csv
+from pathlib import Path
+import yaml
 
 
-# TODO: max_model_lan and gpu_memory_utilization to config.yml
+# TODO: max_model_len and gpu_memory_utilization to config.yml
 
 
 def full_evaluate(cfg, device, output_path=None, wandb_run=None):
@@ -22,10 +26,25 @@ def full_evaluate(cfg, device, output_path=None, wandb_run=None):
     benchmark_cfg = cfg["benchmark"]
     use_vllm = benchmark_cfg["use_vllm"]
     benchmark_tasks = benchmark_cfg["tasks"]
+    local_save_cfg = cfg["local_save"]
+    if local_save_cfg["enabled"] and local_save_cfg["overwrite"]:
+        raise ValueError(
+                "Invalid local save configuration for benchmarking: Set "
+                "'overwrite' to true and specify the model path to append "
+                "the result csv."
+            )
 
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
+
+    # Load custom tasks
+    benchmark_tasks = [
+        str(Path("tasks") / task / f"{task}.yaml")
+        if (Path("tasks") / task / f"{task}.yaml").exists()
+        else task
+        for task in benchmark_tasks
+    ]
 
     if use_vllm:
         gpu_memory_utilization = benchmark_cfg["vllm_gpu_memory_utilization"]
@@ -128,7 +147,7 @@ def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks,
     lm_eval_results = lm_eval.simple_evaluate(
         model=model_vllm,
         tasks=benchmark_tasks,
-        batch_size=batch_size
+        batch_size=batch_size,
     )
 
     return model_vllm, lm_eval_results
@@ -226,6 +245,41 @@ def output_results(lm_eval_results, speed_results,
 
     if output_path is not None:
         save_benchmark_csv(benchmark_table, output_path)
+
+
+def build_custom_ppl_task(ds, task_name):
+    task_dir = Path("tasks") / task_name
+    task_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save dataset in Parquet format
+    ds.select_columns(["text"]).to_parquet(
+        str(task_dir / "dataset.parquet")
+    )
+
+    # Save task configuration
+    config = {
+        "task": task_name,
+        "dataset_path": "parquet",
+        "dataset_kwargs": {
+            "data_files": {
+                "test": str((task_dir / "dataset.parquet").resolve())
+            }
+        },
+        "test_split": "test",
+        "output_type": "loglikelihood_rolling",
+        "doc_to_text": "{{text}}",
+        "doc_to_target": "{{text}}",
+    }
+
+    with open(task_dir / f"{task_name}.yaml", "w") as f:
+        yaml.safe_dump(config, f, sort_keys=False)
+
+    print(f"Created task '{task_name}' with {len(ds)} documents.")
+
+
+def load_custom_ppl_task(task_name):
+    tm = TaskManager(include_path="tasks")
+    tm.load([task_name])
 
 
 def _unload_vllm_model(vllm_engine):
