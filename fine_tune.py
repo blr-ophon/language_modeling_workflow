@@ -3,6 +3,11 @@ import yaml
 import torch
 from trl import SFTConfig, SFTTrainer
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from utils import profile_sequence_lengths
+
+
+# TODO: Currently supports only language modeling.
+#       If instruction fine-tuning. Apply chat template and completion loss
 
 
 def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
@@ -24,10 +29,22 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
     optimizer = fine_tune_cfg["optimizer"]
     weight_decay = fine_tune_cfg["weight_decay"]
     warmup_steps = fine_tune_cfg["warmup_steps"]
+
     max_length = fine_tune_cfg["max_length"]
+    packing = fine_tune_cfg["packing"]
+    packing_strategy = fine_tune_cfg["packing_strategy"]
+    padding_free = fine_tune_cfg["padding_free"]
 
     is_bf16 = fine_tune_cfg["is_bf16"]
+
     gradient_checkpointing = fine_tune_cfg["gradient_checkpointing"]
+    gradient_checkpointing_kwargs = {}
+    if gradient_checkpointing["enabled"]:
+        gradient_checkpointing_kwargs={
+            "offload": gradient_checkpointing["offload"],
+            "every_n_layers": gradient_checkpointing["every_n_layers"],
+        }
+
     empty_cache_steps = fine_tune_cfg["empty_cache_steps"]
 
     save_steps = fine_tune_cfg["save_steps"]
@@ -38,6 +55,7 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
     liger_kernels = fine_tune_cfg["liger_kernels"]
 
     # Load model
+
     model = AutoModelForCausalLM.from_pretrained(
         model_path,
         torch_dtype="auto",
@@ -48,15 +66,20 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
         model.config.use_cache = False
 
     # Dtype and quantization handling. TODO
+
     print("Parameter dtypes:", {
         p.dtype for p in model.parameters()
     })
-
     print("Quantized:", getattr(model, "is_quantized", False))
 
+
+    # Dataset handling. Template etc. TODO
+
+    # TODO: log histogram to wandb
+    tokenizer = AutoTokenizer.from_pretrained(model_path)
+    profile_sequence_lengths(train_dataset, tokenizer, messages_column=None)
+
     kwargs = dict(
-        packing=False,
-        max_length=max_length,
         use_liger_kernel=liger_kernels,
         bf16=is_bf16,
         fp16=(not is_bf16),
@@ -89,12 +112,19 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
         per_device_train_batch_size=train_batch_size,
         per_device_eval_batch_size=eval_batch_size,
         gradient_accumulation_steps=gradient_accumulation_steps,
-        gradient_checkpointing=gradient_checkpointing,
 
+        gradient_checkpointing=gradient_checkpointing["enabled"],
+        gradient_checkpointing_kwargs=gradient_checkpointing_kwargs,
+
+        # Truncation and packing
+        max_length=max_length,
+        packing=packing,
+        packing_strategy=packing_strategy,
+        padding_free=padding_free,
         # torch_compile=True,
         # torch_compile_backend="inductor",
 
-        completion_only_loss=True
+        # completion_only_loss=True           # When ising 'prompt' and 'completion' columns
     )
 
     if empty_cache_steps is not None:
