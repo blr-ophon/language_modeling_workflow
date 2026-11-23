@@ -275,7 +275,7 @@ def profile_sequence_lengths(
     plt.legend()
     plt.grid(alpha=0.2)
     plt.tight_layout()
-    plt.show()
+    plt.show(block=False)
 
     return lengths_dataset, lengths
 

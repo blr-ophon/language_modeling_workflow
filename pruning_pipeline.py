@@ -7,6 +7,10 @@ from depth_pruning import depth_prune
 from width_pruning import width_prune
 
 
+#  TODO: add pruned layer list to prune_config
+#  TODO: Allow the user to specify the layers he wanst to prune
+
+
 def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
     # TODO: to pruning_pipeline. Leave only a wrapper.
     # TODO: Both width and depth pruning are tokenizing the dataset, leave

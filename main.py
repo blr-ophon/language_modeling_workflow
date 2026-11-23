@@ -27,6 +27,7 @@ from fine_tune import fine_tune
 # TODO: Put dataset length as parameter to know how many samples
 #       were used.
 #       Put dataset information in prune_config, distill_config etc
+# TODO: assert datasets are in the desired format in pruning
 
 
 def get_device():
