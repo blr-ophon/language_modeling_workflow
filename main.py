@@ -1,3 +1,4 @@
+import unsloth
 import torch
 from datasets import concatenate_datasets
 import wandb
@@ -8,7 +9,8 @@ from evaluate import full_evaluate, build_custom_ppl_task, load_custom_ppl_task
 from utils import create_output_folder
 from my_data import (
     load_winogrande_depth_pruning, load_xwinograd_pt_depth_pruning,
-    load_lambada_depth_pruning, load_wikitext_pruning, load_cosmopedia_distill
+    load_lambada_depth_pruning, load_wikitext_pruning, load_cosmopedia_distill,
+    load_gigaverbo_v2_synth, load_wikipedia_pt,
     )
 from pruning_pipeline import prune_model
 from distill_pipeline import distill_model
@@ -33,6 +35,9 @@ from fine_tune import fine_tune
 # TODO: Docstrings with args and returned values
 # TODO: A personal guide compiling tips and knowledge from different
 #       papers and books.
+# TODO: pass the config file as argument. This will allow you to
+#       automate sequential pipelines
+# TODO: Benchmark with lora adapter without merging model
 
 
 def get_device():
@@ -48,6 +53,14 @@ def distill(cfg):
 
 def main():
     parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+            "--config",
+            type=str,
+            default="config.yml",
+            help="Path to the configuration YAML file"
+        )
+
     subparsers = parser.add_subparsers(
         dest="command",
         required=True
@@ -58,12 +71,13 @@ def main():
     subparsers.add_parser("push_to_hub")
     subparsers.add_parser("build_ppl_task")
     subparsers.add_parser("sft")
+
     args = parser.parse_args()
 
     # Open config file
 
-    with open("config.yml", "r") as file:
-        cfg = yaml.safe_load(file)
+    with open(args.config, "r") as f:
+        cfg = yaml.safe_load(f)
 
     # Local path and device
 
@@ -91,8 +105,6 @@ def main():
             wandb_run = wandb.init(
                 entity=wandb_cfg["entity"],
                 project=wandb_cfg["project"],
-                group=wandb_cfg["group"],
-                name=wandb_cfg["name"],
                 id=wandb_cfg["previous_run_id"],
                 resume="must",
                 allow_val_change=True
@@ -113,10 +125,13 @@ def main():
         full_evaluate(cfg, device, output_path, wandb_run=wandb_run)
 
     elif args.command == "prune":
-        ds1 = load_winogrande_depth_pruning(calibration_samples=200)
-        ds2 = load_lambada_depth_pruning(calibration_samples=200)
-        ds3 = load_wikitext_pruning(calibration_samples=200)
-        ds = concatenate_datasets([ds1, ds2, ds3])
+        # ds1 = load_winogrande_depth_pruning(calibration_samples=200)
+        # ds2 = load_lambada_depth_pruning(calibration_samples=200)
+        # ds3 = load_wikitext_pruning(calibration_samples=200)
+        # ds = concatenate_datasets([ds1, ds2, ds3])
+        ds1, _ = load_gigaverbo_v2_synth(500)
+        ds2, _ = load_wikipedia_pt(500)
+        ds = concatenate_datasets([ds1, ds2])
         prune_model(cfg, device, ds, output_path, wandb_run)
 
         prune_cfg = cfg["prune"]
@@ -127,7 +142,9 @@ def main():
             })
 
     elif args.command == "distill":
-        train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
+        # train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
+        train_ds, eval_ds = load_gigaverbo_v2_synth(5000, eval_ds_ratio=0.1)
+        # train_ds, eval_ds = load_wikipedia_pt(500)
         distill_model(cfg, device, device, train_ds, eval_ds, output_path, wandb_run)
         if wandb_run:
             wandb_run.config.update({

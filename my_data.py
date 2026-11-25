@@ -3,6 +3,64 @@ from huggingface_hub import HfApi
 from datasets import get_dataset_config_names, load_dataset, Dataset
 
 
+def load_gigaverbo_v2_synth(calibration_samples, eval_ds_ratio=None):
+    # Loads with streaming to avoid downloading the entire dataset.
+    ds = load_dataset(
+        "Polygl0t/gigaverbo-v2-synth",
+        split="train",
+        streaming=True,
+    )
+    ds = ds.shuffle().take(calibration_samples)
+    
+    # From iterable dataset (streaming) to normal dataset
+    ds = Dataset.from_list(list(ds))
+    ds = ds.remove_columns(
+        [col for col in ds.column_names if col != "text"]
+    )
+
+    train_ds, eval_ds = (None, None)
+    if eval_ds_ratio:
+        ds = ds.train_test_split(
+            test_size=eval_ds_ratio,
+        )
+        train_ds = ds["train"]
+        eval_ds = ds["test"]
+
+    else:
+        train_ds = ds
+
+    return train_ds, eval_ds
+
+
+def load_wikipedia_pt(calibration_samples, eval_ds_ratio=None):
+    # Loads with streaming to avoid downloading the entire dataset.
+    ds = load_dataset(
+        "TucanoBR/wikipedia-PT",
+        split="train",
+        streaming=True,
+    )
+    ds = ds.shuffle().take(calibration_samples)
+    
+    # From iterable dataset (streaming) to normal dataset
+    ds = Dataset.from_list(list(ds))
+    ds = ds.remove_columns(
+        [col for col in ds.column_names if col != "text"]
+    )
+
+    train_ds, eval_ds = (None, None)
+    if eval_ds_ratio:
+        ds = ds.train_test_split(
+            test_size=eval_ds_ratio,
+        )
+        train_ds = ds["train"]
+        eval_ds = ds["test"]
+
+    else:
+        train_ds = ds
+
+    return train_ds, eval_ds
+
+
 def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
     # Loads with streaming to avoid downloading the entire dataset.
     subsets = ["stories", "wikihow", "openstax", "web_samples_v1"]
@@ -153,5 +211,6 @@ def load_alpaca(calibration_samples):
 
 
 if __name__ == """__main__""":
-    ds = load_cosmopedia_distill(500)
+    ds = load_gigaverbo_v2_synth_distill(5)
+    ds2 = load_wikipedia_pt(10)
     breakpoint()

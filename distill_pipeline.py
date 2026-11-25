@@ -1,6 +1,7 @@
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from utils import profile_sequence_lengths, log_seq_length_histogram
 from distill_trainer import DistillConfig, DistillTrainer
+from peft_utils import load_peft_model
 import wandb
 
 
@@ -63,14 +64,26 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
 
     # Load model
 
-    model = AutoModelForCausalLM.from_pretrained(
-        model_path,
-        torch_dtype="auto",
-        device_map=device,
-    )
+    peft_cfg = distill_cfg["peft"]
+    if peft_cfg["enabled"]:
+        model, tokenizer = load_peft_model(peft_cfg, model_path,
+                                           is_bf16, max_length)
+    else:
+        model = AutoModelForCausalLM.from_pretrained(
+            model_path,
+            torch_dtype="auto",
+            device_map=device,
+        )
+        tokenizer = AutoTokenizer.from_pretrained(model_path)
+
     if gradient_checkpointing:
         # Disable KV cache
         model.config.use_cache = False
+
+    print("Parameter dtypes:", {
+        p.dtype for p in model.parameters()
+    })
+    print("Quantized:", getattr(model, "is_quantized", False))
 
     # Load teacher model
 
@@ -180,6 +193,9 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
     )
 
     trainer.train(resume_from_checkpoint=last_checkpoint)
+
+    # Re-enable cache
+    model.config.use_cache = True
 
     if output_path:
         # TODO: handle overwrite
