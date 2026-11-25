@@ -4,6 +4,7 @@ import torch
 from trl import SFTConfig, SFTTrainer
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from utils import profile_sequence_lengths, log_seq_length_histogram
+from peft_utils import load_peft_model
 
 
 # TODO: Currently supports only language modeling.
@@ -60,28 +61,31 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
     liger_kernels = fine_tune_cfg["liger_kernels"]
 
     # Load model
+    # TODO: Dtype and quantization handling
 
-    model = AutoModelForCausalLM.from_pretrained(
-        model_path,
-        torch_dtype="auto",
-        device_map=device,
-    )
+    peft_cfg = fine_tune_cfg["peft"]
+    if peft_cfg["enabled"]:
+        model, tokenizer = load_peft_model(peft_cfg, model_path,
+                                           is_bf16, max_length)
+    else:
+        model = AutoModelForCausalLM.from_pretrained(
+            model_path,
+            torch_dtype="auto",
+            device_map=device,
+        )
+        tokenizer = AutoTokenizer.from_pretrained(model_path)
+
     if gradient_checkpointing:
         # Disable KV cache
         model.config.use_cache = False
-
-    # Dtype and quantization handling. TODO
 
     print("Parameter dtypes:", {
         p.dtype for p in model.parameters()
     })
     print("Quantized:", getattr(model, "is_quantized", False))
 
+    # TODO: Dataset handling. Chat template etc.
 
-    # Dataset handling. Template etc. TODO
-
-    # TODO: log histogram to wandb
-    tokenizer = AutoTokenizer.from_pretrained(model_path)
     plt, lengths_dataset, lengths = profile_sequence_lengths(
         train_dataset, tokenizer, messages_column=None
     )
@@ -95,7 +99,7 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
         })
 
     kwargs = dict(
-        # use_liger_kernel=liger_kernels,       # TODO: deprecated. Use use_kernels
+        use_liger_kernel=liger_kernels,
         bf16=is_bf16,
         fp16=(not is_bf16),
 

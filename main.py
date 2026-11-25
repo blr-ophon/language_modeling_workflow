@@ -140,7 +140,7 @@ def main():
         build_custom_ppl_task(train_ds, "cosmopedia_ppl_custom")
 
     elif args.command == "sft":
-        train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
+        train_ds, eval_ds = load_cosmopedia_distill(8, eval_ds_ratio=0.1)
         fine_tune(cfg, device, train_ds, eval_ds, output_path, wandb_run)
         if wandb_run:
             wandb_run.config.update({
