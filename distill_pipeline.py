@@ -136,7 +136,6 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
 
         # Evaluation, saving and logging
         # Batch size of 16 and this dataset gives around 75 steps total
-        eval_strategy="epochs",
         eval_steps=eval_steps,
         eval_strategy=eval_strategy,
         save_strategy=save_strategy,
