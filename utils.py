@@ -5,6 +5,9 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import wandb
+
+# TODO: reorganizer functions to proper places
 
 
 def generate_text(model, tokenizer, device, prompt , max_new_tokens):
@@ -275,9 +278,44 @@ def profile_sequence_lengths(
     plt.legend()
     plt.grid(alpha=0.2)
     plt.tight_layout()
-    plt.show(block=False)
 
-    return lengths_dataset, lengths
+    return plt, lengths_dataset, lengths
+
+
+def log_seq_length_histogram(
+    lengths,
+    plt,
+    output_path=None,
+    wandb_run=None,
+):
+
+    if wandb_run:
+        seq_table = wandb.Table(
+            data=[[int(length)] for length in lengths],
+            columns=["sequence_length"],
+        )
+
+        wandb_run.log({
+            "dataset/sequence_length_histogram": wandb.plot.histogram(
+                seq_table,
+                "sequence_length",
+                title="Dataset Sequence Length Distribution",
+            ),
+            "dataset/sequence_length_distribution": wandb.Image(
+                plt.gcf()
+            ),
+        })
+
+    if output_path:
+        output_path = Path(output_path)
+        log_dir = output_path / "log"
+        log_dir.mkdir(parents=True, exist_ok=True)
+
+        plt.savefig(
+            log_dir / "sequence_length_histogram",
+            dpi=300,
+            bbox_inches="tight",
+        )
 
 
 if __name__ == """__main__""":

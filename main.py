@@ -11,7 +11,7 @@ from my_data import (
     load_lambada_depth_pruning, load_wikitext_pruning, load_cosmopedia_distill
     )
 from pruning_pipeline import prune_model
-from distill import distill_pipeline
+from distill_pipeline import distill_model
 from fine_tune import fine_tune
 
 
@@ -28,6 +28,11 @@ from fine_tune import fine_tune
 #       were used.
 #       Put dataset information in prune_config, distill_config etc
 # TODO: assert datasets are in the desired format in pruning
+# TODO: Use pathlib correctly, pass output_path as paths not strings.
+#       see log_seq_length. start every function like that
+# TODO: Docstrings with args and returned values
+# TODO: A personal guide compiling tips and knowledge from different
+#       papers and books.
 
 
 def get_device():
@@ -86,6 +91,8 @@ def main():
             wandb_run = wandb.init(
                 entity=wandb_cfg["entity"],
                 project=wandb_cfg["project"],
+                group=wandb_cfg["group"],
+                name=wandb_cfg["name"],
                 id=wandb_cfg["previous_run_id"],
                 resume="must",
                 allow_val_change=True
@@ -95,8 +102,9 @@ def main():
             wandb_run = wandb.init(
                 entity=wandb_cfg["entity"],
                 project=wandb_cfg["project"],
+                group=wandb_cfg["group"],
+                name=wandb_cfg["name"],
                 notes=wandb_cfg["notes"],
-                # config={"model": cfg["model"]},
             )
 
     # Execute cmd commands
@@ -105,9 +113,9 @@ def main():
         full_evaluate(cfg, device, output_path, wandb_run=wandb_run)
 
     elif args.command == "prune":
-        ds1 = load_winogrande_depth_pruning(calibration_samples=50)
-        ds2 = load_lambada_depth_pruning(calibration_samples=50)
-        ds3 = load_wikitext_pruning(calibration_samples=50)
+        ds1 = load_winogrande_depth_pruning(calibration_samples=200)
+        ds2 = load_lambada_depth_pruning(calibration_samples=200)
+        ds3 = load_wikitext_pruning(calibration_samples=200)
         ds = concatenate_datasets([ds1, ds2, ds3])
         prune_model(cfg, device, ds, output_path, wandb_run)
 
@@ -120,9 +128,9 @@ def main():
 
     elif args.command == "distill":
         train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
-        distill_pipeline(cfg, device, device, train_ds, eval_ds, output_path, wandb_run)
+        distill_model(cfg, device, device, train_ds, eval_ds, output_path, wandb_run)
         if wandb_run:
-            wandb_run.config.update(cfg["distill"])
+            wandb_run.config.update(cfg["distillation"])
 
     elif args.command == "build_ppl_task":
         train_ds, _ = load_cosmopedia_distill(500)
@@ -130,7 +138,7 @@ def main():
 
     elif args.command == "sft":
         train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
-        fine_tune(cfg, device, train_ds, eval_ds, wandb_run)
+        fine_tune(cfg, device, train_ds, eval_ds, output_path, wandb_run)
 
 
 if __name__ == """__main__""":

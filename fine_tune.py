@@ -3,26 +3,31 @@ import yaml
 import torch
 from trl import SFTConfig, SFTTrainer
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from utils import profile_sequence_lengths
+from utils import profile_sequence_lengths, log_seq_length_histogram
 
 
 # TODO: Currently supports only language modeling.
 #       If instruction fine-tuning. Apply chat template and completion loss
 
 
-def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
+def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_run=None):
     """
     Fine-tune model using custom training configuration and kernels
     """
     model_path = cfg["model"]
     fine_tune_cfg = cfg["sft"]
 
-    output_path = fine_tune_cfg["output_path"]
+    if output_path:
+        save_strategy = "steps"
+    else:
+        save_strategy = "no"
+
     last_checkpoint = fine_tune_cfg["last_checkpoint"]
     epochs = fine_tune_cfg["epochs"]
     train_batch_size = fine_tune_cfg["train_batch_size"]
     eval_batch_size = fine_tune_cfg["eval_batch_size"]
     eval_steps = fine_tune_cfg["eval_steps"]
+    eval_strategy = fine_tune_cfg["eval_strategy"]
     gradient_accumulation_steps = fine_tune_cfg["gradient_accumulation_steps"]
 
     learning_rate = float(fine_tune_cfg["learning_rate"])
@@ -77,10 +82,18 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
 
     # TODO: log histogram to wandb
     tokenizer = AutoTokenizer.from_pretrained(model_path)
-    profile_sequence_lengths(train_dataset, tokenizer, messages_column=None)
+    plt, lengths_dataset, lengths = profile_sequence_lengths(
+        train_dataset, tokenizer, messages_column=None
+    )
+    log_seq_length_histogram(lengths, plt, output_path, wandb_run)
+    if wandb_run:
+        wandb_run.config.update({
+            "train_ds_length": len(train_dataset),
+            "eval_ds_length": len(eval_dataset),
+        })
 
     kwargs = dict(
-        use_liger_kernel=liger_kernels,
+        # use_liger_kernel=liger_kernels,       # TODO: deprecated. Use use_kernels
         bf16=is_bf16,
         fp16=(not is_bf16),
 
@@ -99,9 +112,9 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
 
         # Evaluation, saving and logging
         # Batch size of 16 and this dataset gives around 75 steps total
-        eval_strategy="no",
         eval_steps=eval_steps,
-        save_strategy="steps",
+        eval_strategy=eval_strategy,
+        save_strategy=save_strategy,
         save_steps=save_steps,
         save_total_limit=save_total_limit,
         logging_strategy="steps",
@@ -144,4 +157,5 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, wandb_run=None):
     )
 
     trainer.train(resume_from_checkpoint=last_checkpoint)
-    trainer.save_model(output_path)
+    if output_path:
+        trainer.save_model(output_path)

@@ -3,9 +3,6 @@ from huggingface_hub import HfApi
 from datasets import get_dataset_config_names, load_dataset, Dataset
 
 
-# TODO: remove seeds
-
-
 def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
     # Loads with streaming to avoid downloading the entire dataset.
     subsets = ["stories", "wikihow", "openstax", "web_samples_v1"]
@@ -18,7 +15,7 @@ def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
             split="train",
             streaming=True,
         )
-        ds = ds.shuffle(seed=42).take(samples_per_subset)
+        ds = ds.shuffle().take(samples_per_subset)
         ds_subsets.append(ds)
     ds = concatenate_datasets(ds_subsets)
     
@@ -33,7 +30,6 @@ def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
     if eval_ds_ratio:
         ds = ds.train_test_split(
             test_size=eval_ds_ratio,
-            seed=42
         )
         train_ds = ds["train"]
         eval_ds = ds["test"]
@@ -53,7 +49,7 @@ def load_wikitext_pruning(calibration_samples):
         lambda example: example["text"] is not None
         and len(example["text"].strip()) > 0
     )
-    ds = ds.shuffle(seed=42).select(range(calibration_samples))
+    ds = ds.shuffle().select(range(calibration_samples))
     ds = ds.remove_columns(
         [col for col in ds.column_names if col != "text"]
     )
@@ -69,7 +65,7 @@ def load_lambada_depth_pruning(calibration_samples):
         lambda example: example["text"] is not None
         and len(example["text"].strip()) > 0
     )
-    ds = ds.shuffle(seed=42).select(range(calibration_samples))
+    ds = ds.shuffle().select(range(calibration_samples))
 
     ds = ds.remove_columns(
         [col for col in ds.column_names if col != "text"]
@@ -83,7 +79,7 @@ def load_winogrande_depth_pruning(calibration_samples):
         "allenai/winogrande", "winogrande_xl",
         split="train",
     )
-    ds = ds.shuffle(seed=42).select(range(calibration_samples))
+    ds = ds.shuffle().select(range(calibration_samples))
 
     def format_ds(example):
         option1 = example["option1"]
@@ -113,7 +109,7 @@ def load_xwinograd_pt_depth_pruning(calibration_samples):
         "Muennighoff/xwinograd", "pt",
         split="train",
     )
-    ds = ds.shuffle(seed=42).select(range(calibration_samples))
+    ds = ds.shuffle().select(range(calibration_samples))
 
     def format_ds(example):
         option1 = example["option1"]
@@ -147,7 +143,7 @@ def load_alpaca(calibration_samples):
         lambda example: example["text"] is not None
         and len(example["text"].strip()) > 0
     )
-    ds = ds.shuffle(seed=42).select(range(calibration_samples))
+    ds = ds.shuffle().select(range(calibration_samples))
 
     ds = ds.remove_columns(
         [col for col in ds.column_names if col != "text"]

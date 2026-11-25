@@ -81,6 +81,9 @@ def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
         print_model_info(model_info)
 
         if wandb_run is not None:
+            model_info.update({
+                "base_model_size": base_model_size,
+                "final_model_size": get_num_parameters(pruned_model)
+            })
             model_info["local_name"] = output_path
-            wandb_run.config.update({"local_info": model_info})
             wandb_run.config.update({"local_info": model_info})
