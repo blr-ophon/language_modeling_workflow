@@ -130,7 +130,10 @@ def main():
         train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
         distill_model(cfg, device, device, train_ds, eval_ds, output_path, wandb_run)
         if wandb_run:
-            wandb_run.config.update(cfg["distillation"])
+            wandb_run.config.update({
+                # Separate field to not conflict with SFTTrainer auto-saved parameters
+                "user_distill_config": cfg["distillation"]
+            })
 
     elif args.command == "build_ppl_task":
         train_ds, _ = load_cosmopedia_distill(500)
@@ -139,6 +142,11 @@ def main():
     elif args.command == "sft":
         train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
         fine_tune(cfg, device, train_ds, eval_ds, output_path, wandb_run)
+        if wandb_run:
+            wandb_run.config.update({
+                # Separate field to not conflict with SFTTrainer auto-saved parameters
+                "user_config": cfg["sft"]
+            })
 
 
 if __name__ == """__main__""":

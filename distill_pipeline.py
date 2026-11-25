@@ -104,8 +104,10 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
         wandb_run.log({
         })
         wandb_run.config.update({
-            "train_ds_length": len(train_dataset),
-            "eval_ds_length": len(eval_dataset),
+            "user_config": {
+                "train_ds_length": len(train_dataset),
+                "eval_ds_length": len(eval_dataset),
+            }
         })
 
 

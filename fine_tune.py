@@ -88,8 +88,10 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
     log_seq_length_histogram(lengths, plt, output_path, wandb_run)
     if wandb_run:
         wandb_run.config.update({
-            "train_ds_length": len(train_dataset),
-            "eval_ds_length": len(eval_dataset),
+            "user_config": {
+                "train_ds_length": len(train_dataset),
+                "eval_ds_length": len(eval_dataset),
+            }
         })
 
     kwargs = dict(
