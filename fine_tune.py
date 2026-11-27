@@ -37,7 +37,7 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
     learning_rate = float(fine_tune_cfg["learning_rate"])
     optimizer = fine_tune_cfg["optimizer"]
     weight_decay = fine_tune_cfg["weight_decay"]
-    warmup_steps = fine_tune_cfg["warmup_steps"]
+    warmup_ratio = fine_tune_cfg["warmup_ratio"]
 
     max_length = fine_tune_cfg["max_length"]
     packing = fine_tune_cfg["packing"]
@@ -131,7 +131,7 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
         output_dir=f"{output_path}/checkpoints",
 
         num_train_epochs=epochs,
-        warmup_steps=warmup_steps,
+        warmup_ratio=warmup_ratio,
         optim=optimizer,
         weight_decay=weight_decay,
         learning_rate=learning_rate,       # Recommended in qlora paper for

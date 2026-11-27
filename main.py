@@ -135,8 +135,8 @@ def main():
         full_evaluate(cfg, device, output_path, wandb_run=wandb_run)
 
     elif args.command == "prune":
-        ds1, _, ds1_info = load_gigaverbo_v2_synth(500)
-        ds2, _, ds2_info = load_wikipedia_pt(500)
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(10)
+        ds2, _, ds2_info = load_wikipedia_pt(10)
         ds = concatenate_datasets([ds1, ds2])
 
         prune_cfg = cfg["prune"]

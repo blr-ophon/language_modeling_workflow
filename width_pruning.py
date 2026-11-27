@@ -17,7 +17,7 @@ class HookState:
 
 
 def width_prune(model, tokenizer, device, dataset, prune_ratio, batch_size,
-                max_length, keep_original=False, seed=42):
+                max_length, keep_original=False):
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
     """
@@ -44,11 +44,17 @@ def width_prune(model, tokenizer, device, dataset, prune_ratio, batch_size,
         dataset,
         batch_size=batch_size,
         shuffle=True,
-        seed=seed,
         collate_fn=collator,
     )
 
-    weight_scores = compute_weight_scores(model)
+    has_gate_activation = False
+    try:
+        model.model.layers[0].mlp.gate_proj
+        has_gate_activation = True
+    except AttributeError:
+        print("Model has no gated activation function")
+
+    weight_scores = compute_weight_scores(model, has_gate_activation)
     activation_scores = compute_activation_scores(model, dataloader, device)
     final_scores = {
         k: (weight_scores[k] * activation_scores[k]).detach()
@@ -61,7 +67,7 @@ def width_prune(model, tokenizer, device, dataset, prune_ratio, batch_size,
 
     for layer_idx in range(n_layers):
         neurons_to_prune = torch.argsort(final_scores[layer_idx])[:n_pruned_neurons]
-        remove_neurons_mlp(model, layer_idx, neurons_to_prune)
+        remove_neurons_mlp(model, layer_idx, neurons_to_prune, has_gate_activation)
 
     # Update model config
 
@@ -164,19 +170,12 @@ def compute_activation_scores(model, dataloader, device):
 
 
 @torch.no_grad()
-def compute_weight_scores(model):
+def compute_weight_scores(model, has_gate_activation):
     """
     Computer neuron weight scores
     """
     n_layers = len(model.model.layers)
     importance_scores = {}
-
-    has_gate_activation = False
-    try:
-        model.model.layers[0].mlp.gate_proj
-        has_gate_activation = True
-    except AttributeError:
-        print("Model has no gated activation function")
 
     for layer_idx in range(n_layers):
         mlp = model.model.layers[layer_idx].mlp

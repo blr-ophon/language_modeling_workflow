@@ -11,7 +11,8 @@ from utils import print_sorted_importance
 
 
 def depth_prune(model, tokenizer, device, dataset, prune_ratio,
-                protected_ratio, batch_size, max_length, keep_original=False):
+                protected_layers, max_removed_seq_length,
+                batch_size, max_length, keep_original=False):
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
     """
@@ -48,7 +49,9 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio,
         model, dataloader, device
     )
     print_sorted_importance(importance)
-    removed_layers_idx = select_layers_depth_pruning(model, importance, prune_ratio, protected_ratio)
+    removed_layers_idx = select_layers_depth_pruning(
+        model, importance, prune_ratio, protected_layers, max_removed_seq_length
+    )
     print(f"Removing layers: {removed_layers_idx}")
     pruned_model = remove_layers(model, removed_layers_idx)
 
@@ -82,44 +85,61 @@ def select_layers_depth_pruning(
     model,
     importance_scores: dict[int, np.float64],
     ratio: float,
-    protected_ratio: float = 0.1,
+    protected_layers: int = 1,
+    max_removed_seq_length: int | None = 1,
 ):
     """
-    Remove the least important non-consecutive transformer layers.
+    Select the least important transformer layers for depth pruning.
+
+    Layers at the beginning and end of the model are protected.
+    Optionally, limit the maximum number of consecutive layers removed.
 
     Args:
         model: Hugging Face model with model.model.layers.
         importance_scores: Mapping {layer_idx: importance_score}.
-                           Lower scores indicate less important layers.
+                          Lower scores indicate less important layers.
         ratio: Fraction of total layers to remove.
-        protected_ratio: Fraction protected at each boundary.
+        protected_layers: Number of layers protected at each boundary.
+        max_removed_seq_length: Maximum consecutive removed layers.
+                                None disables sequence-length restriction.
 
     Returns:
-        A deep copy of the model with selected layers removed.
+        Set of layer indices selected for removal.
     """
     n_layers = len(model.model.layers)
 
     if not 0 <= ratio <= 1:
         raise ValueError("ratio must be between 0 and 1.")
-    if not 0 <= protected_ratio < 0.5:
-        raise ValueError("protected_ratio must be in [0, 0.5).")
+
+    if not 0 <= protected_layers:
+        raise ValueError("protected_layers must be non-negative.")
+
+    if (
+        max_removed_seq_length is not None
+        and max_removed_seq_length < 1
+    ):
+        raise ValueError("max_removed_seq_length must be >= 1 or None.")
 
     if any(
-        not isinstance(idx, (int, np.integer)) or not 0 <= idx < n_layers
+        not isinstance(idx, (int, np.integer))
+        or not 0 <= idx < n_layers
         for idx in importance_scores
     ):
         raise ValueError("Importance-score keys must be valid layer indices.")
 
-    if any(not np.isfinite(score) for score in importance_scores.values()):
+    if any(
+        not np.isfinite(score)
+        for score in importance_scores.values()
+    ):
         raise ValueError("Importance scores must be finite.")
 
     n_remove = int(round(ratio * n_layers))
-    n_protected = int(np.ceil(protected_ratio * n_layers))
 
     candidates = [
         idx for idx in importance_scores
-        if n_protected <= idx < n_layers - n_protected
+        if protected_layers <= idx < n_layers - protected_layers
     ]
+
     candidates.sort(key=lambda idx: importance_scores[idx])
 
     removed = set()
@@ -128,13 +148,36 @@ def select_layers_depth_pruning(
         if len(removed) == n_remove:
             break
 
-        if idx - 1 not in removed and idx + 1 not in removed:
-            removed.add(idx)
+        if idx in removed:
+            continue
+
+        if max_removed_seq_length is not None:
+            # Count consecutive removed layers immediately to the left.
+            left = 0
+            j = idx - 1
+
+            while j in removed:
+                left += 1
+                j -= 1
+
+            # Count consecutive removed layers immediately to the right.
+            right = 0
+            j = idx + 1
+
+            while j in removed:
+                right += 1
+                j += 1
+
+            if left + 1 + right > max_removed_seq_length:
+                continue
+
+        removed.add(idx)
 
     if len(removed) != n_remove:
         print(
-            f"Warning: Requested {n_remove} removals, but only {len(removed)} "
-            "can be selected with the given scores and constraints."
+            f"Warning: Requested {n_remove} removals, but only "
+            f"{len(removed)} can be selected with the given "
+            "scores and constraints."
         )
 
     return removed

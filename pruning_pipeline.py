@@ -35,7 +35,8 @@ def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
         pruned_model = depth_prune(
             model, tokenizer, device, ds,
             prune_ratio=prune_cfg["depth_prune_ratio"],
-            protected_ratio=prune_cfg["depth_protected_ratio"],
+            protected_layers=prune_cfg["protected_edge_layers"],
+            max_removed_seq_length=prune_cfg["max_removed_seq_length"],
             batch_size=prune_cfg["batch_size"],
             max_length=prune_cfg["max_length"],
             keep_original=False

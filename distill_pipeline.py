@@ -33,7 +33,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
     learning_rate = float(distill_cfg["learning_rate"])
     optimizer = distill_cfg["optimizer"]
     weight_decay = distill_cfg["weight_decay"]
-    warmup_steps = distill_cfg["warmup_steps"]
+    warmup_ratio = distill_cfg["warmup_ratio"]
 
     max_length = distill_cfg["max_length"]
     packing = distill_cfg["packing"]
@@ -150,8 +150,9 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
 
         output_dir=f"{output_path}/checkpoints",
 
+        lr_scheduler_type="cosine",
         num_train_epochs=epochs,
-        warmup_steps=warmup_steps,
+        warmup_ratio=warmup_ratio,
         optim=optimizer,
         weight_decay=weight_decay,
         learning_rate=learning_rate,       # Recommended in qlora paper for
