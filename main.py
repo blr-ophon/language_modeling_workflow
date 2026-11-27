@@ -135,25 +135,28 @@ def main():
         full_evaluate(cfg, device, output_path, wandb_run=wandb_run)
 
     elif args.command == "prune":
-        # ds1 = load_winogrande_depth_pruning(calibration_samples=200)
-        # ds2 = load_lambada_depth_pruning(calibration_samples=200)
-        # ds3 = load_wikitext_pruning(calibration_samples=200)
-        # ds = concatenate_datasets([ds1, ds2, ds3])
-        ds1, _ = load_gigaverbo_v2_synth(500)
-        ds2, _ = load_wikipedia_pt(500)
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(500)
+        ds2, _, ds2_info = load_wikipedia_pt(500)
         ds = concatenate_datasets([ds1, ds2])
-        prune_model(cfg, device, ds, output_path, wandb_run)
 
         prune_cfg = cfg["prune"]
         prune_cfg["from model"] = cfg["model"]
         if wandb_run:
             wandb_run.config.update({
-                "prune_config": cfg["prune"]
+                "prune_config": cfg["prune"],
+                "user_dataset_config": {
+                    "datasets": {
+                        "1": ds1_info,
+                        "2": ds2_info,
+                    }
+                }
             })
 
+        prune_model(cfg, device, ds, output_path, wandb_run)
+
     elif args.command == "distill":
-        # train_ds, eval_ds, ds_config_1 = load_gigaverbo_v2_synth(5000, eval_ds_ratio=0.1)
-        train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(10, eval_ds_ratio=0.1)
+        train_ds, eval_ds, ds_config_1 = load_gigaverbo_v2_synth(2500, eval_ds_ratio=0.1)
+        # train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(400, eval_ds_ratio=0.1)
         # train_ds, eval_ds = load_wikipedia_pt(500)
 
         if wandb_run:

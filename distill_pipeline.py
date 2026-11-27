@@ -1,7 +1,7 @@
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from utils import profile_sequence_lengths, log_seq_length_histogram
 from distill_trainer import DistillConfig, DistillTrainer
-from peft_utils import load_peft_model, merge_peft_adapter
+from peft_utils import load_peft_model
 from peft import PeftConfig
 import wandb
 
@@ -64,7 +64,6 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
 
     peft_enabled = peft_cfg["enabled"]
     load_in_4bit = peft_cfg["load_in_4bit"]
-    merge_adapter = peft_cfg["merge_adapter"]
 
     if peft_enabled:
 
@@ -212,10 +211,12 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
     # Re-enable cache
     model.config.use_cache = True
 
-    if output_path:
+    if output_path is not None:
         # TODO: handle overwrite
         trainer.save_model(output_path)
 
-        if peft_enabled and merge_adapter:
-            # TODO
-            pass
+        if wandb_run is not None:
+            model_info = {
+                "local_name": output_path
+            }
+            wandb_run.config.update({"local_info": model_info})

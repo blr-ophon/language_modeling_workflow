@@ -70,7 +70,6 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
 
     peft_enabled = peft_cfg["enabled"]
     load_in_4bit = peft_cfg["load_in_4bit"]
-    merge_adapter = peft_cfg["merge_adapter"]
 
     if peft_enabled:
 
@@ -189,10 +188,13 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
     )
 
     trainer.train(resume_from_checkpoint=last_checkpoint)
-    if output_path:
+
+    if output_path is not None:
         # TODO: handle overwrite
         trainer.save_model(output_path)
 
-        if peft_enabled and merge_adapter:
-            # TODO
-            pass
+        if wandb_run is not None:
+            model_info = {
+                "local_name": output_path
+            }
+            wandb_run.config.update({"local_info": model_info})

@@ -1,5 +1,4 @@
 import torch
-import numpy as np
 from torch.utils.data import DataLoader
 import torch.nn as nn
 import copy
@@ -18,10 +17,13 @@ class HookState:
 
 
 def width_prune(model, tokenizer, device, dataset, prune_ratio, batch_size,
-                max_length, keep_original=False):
+                max_length, keep_original=False, seed=42):
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
     """
+    if not 0.0 <= prune_ratio < 1.0:
+        raise ValueError(f"Width prune_ratio must be in [0, 1), got {prune_ratio}")
+
     if keep_original:
         # NOTE: This will keep the new model in the same device as original
         model = copy.deepcopy(model)
@@ -42,15 +44,17 @@ def width_prune(model, tokenizer, device, dataset, prune_ratio, batch_size,
         dataset,
         batch_size=batch_size,
         shuffle=True,
+        seed=seed,
         collate_fn=collator,
     )
 
     weight_scores = compute_weight_scores(model)
     activation_scores = compute_activation_scores(model, dataloader, device)
     final_scores = {
-        k: weight_scores[k] * activation_scores[k]
+        k: (weight_scores[k] * activation_scores[k]).detach()
         for k in weight_scores
     }
+    del weight_scores
 
     n_layers = len(final_scores)
     n_pruned_neurons = int(prune_ratio * final_scores[0].shape[0])
@@ -59,10 +63,20 @@ def width_prune(model, tokenizer, device, dataset, prune_ratio, batch_size,
         neurons_to_prune = torch.argsort(final_scores[layer_idx])[:n_pruned_neurons]
         remove_neurons_mlp(model, layer_idx, neurons_to_prune)
 
+    # Update model config
+
+    new_intermediate = model.model.layers[0].mlp.up_proj.out_features
+    for layer in model.model.layers:
+        assert layer.mlp.up_proj.out_features == new_intermediate
+    model.config.intermediate_size = new_intermediate
+    for layer in model.model.layers:
+        if hasattr(layer.mlp, "intermediate_size"):
+            layer.mlp.intermediate_size = new_intermediate
+
     return model
 
 
-def _setup_up_proj_hooks(model, state):
+def _setup_down_proj_hooks(model, state):
     hooks = []
 
     def create_hook(layer_idx):
@@ -94,8 +108,7 @@ def compute_activation_scores(model, dataloader, device):
     Excludes padding tokens.
     """
     hook_state = HookState()
-    hooks = _setup_up_proj_hooks(model, hook_state)
-    hooks = []
+    hooks = _setup_down_proj_hooks(model, hook_state)
     num_layers = len(model.model.layers)
 
     total_activation_sums = {}
@@ -150,6 +163,7 @@ def compute_activation_scores(model, dataloader, device):
     return final_scores
 
 
+@torch.no_grad()
 def compute_weight_scores(model):
     """
     Computer neuron weight scores
@@ -188,18 +202,21 @@ def compute_weight_scores(model):
     return importance_scores
 
 
-def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
+def remove_neurons_mlp(model, layer_idx, neuron_idx_list, has_gate_activation):
     mlp = model.model.layers[layer_idx].mlp
-    up_proj = mlp.up_proj
-    gate_proj = mlp.gate_proj
-    down_proj = mlp.down_proj
 
-    assert up_proj.out_features == gate_proj.out_features
+    up_proj = mlp.up_proj
+    down_proj = mlp.down_proj
     assert down_proj.in_features == up_proj.out_features
 
     W_up = up_proj.weight
-    W_gate = gate_proj.weight
     W_down = down_proj.weight
+
+    if has_gate_activation is True:
+        gate_proj = mlp.gate_proj
+        assert up_proj.out_features == gate_proj.out_features
+        W_gate = gate_proj.weight
+
     # W_up and W_gate are (hidden_dim, d_model)
     # We remove row (neuron_idx) in W_up and W_gate and column (neuron_idx) in W_down
 
@@ -212,9 +229,11 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
 
     # Create copies pf weights on CPU
 
-    W_up = W_up[removed_neurons_mask, :].cpu()
-    W_gate = W_gate[removed_neurons_mask, :].cpu()
-    W_down = W_down[:, removed_neurons_mask].cpu()
+    with torch.no_grad():
+        # no_grad() because slicing parameters creates graph reference
+        W_up = W_up[removed_neurons_mask, :].cpu()
+        W_gate = W_gate[removed_neurons_mask, :].cpu()
+        W_down = W_down[:, removed_neurons_mask].cpu()
 
     new_up = nn.Linear(
         up_proj.in_features,
@@ -223,14 +242,17 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
         device="cpu",
         dtype=W_up.dtype
     )
+    new_up.requires_grad_(up_proj.weight.requires_grad)
 
-    new_gate = nn.Linear(
-        gate_proj.in_features,
-        W_gate.shape[0],
-        bias=gate_proj.bias is not None,
-        device="cpu",
-        dtype=W_gate.dtype
-    )
+    if has_gate_activation:
+        new_gate = nn.Linear(
+            gate_proj.in_features,
+            W_gate.shape[0],
+            bias=gate_proj.bias is not None,
+            device="cpu",
+            dtype=W_gate.dtype
+        )
+        new_gate.requires_grad_(gate_proj.weight.requires_grad)
 
     new_down = nn.Linear(
         W_down.shape[1],
@@ -239,6 +261,7 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
         device="cpu",
         dtype=W_down.dtype
     )
+    new_down.requires_grad_(down_proj.weight.requires_grad)
 
     with torch.no_grad():
         new_up.weight.copy_(W_up)
@@ -248,15 +271,16 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list):
         if up_proj.bias is not None:
             new_up.bias.copy_(up_proj.bias[removed_neurons_mask])
 
-        if gate_proj.bias is not None:
-            new_gate.bias.copy_(gate_proj.bias[removed_neurons_mask])
-
         if down_proj.bias is not None:
             new_down.bias.copy_(down_proj.bias)
 
-    mlp.up_proj = new_up
-    mlp.gate_proj = new_gate
-    mlp.down_proj = new_down
+        mlp.up_proj = new_up
+        mlp.down_proj = new_down
+
+        if has_gate_activation is True:
+            if gate_proj.bias is not None:
+                new_gate.bias.copy_(gate_proj.bias[removed_neurons_mask])
+            mlp.gate_proj = new_gate
 
     # Unload previous weights from accelerator and switch to new ones
 

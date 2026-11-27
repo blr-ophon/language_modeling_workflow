@@ -3,7 +3,7 @@ from huggingface_hub import HfApi
 from datasets import get_dataset_config_names, load_dataset, Dataset
 
 
-def load_gigaverbo_v2_synth(calibration_samples, eval_ds_ratio=None):
+def load_gigaverbo_v2_synth(num_samples, eval_ds_ratio=None, seed=42):
     # Loads with streaming to avoid downloading the entire dataset.
     dataset_name = "Polygl0t/gigaverbo-v2-synth"
 
@@ -12,7 +12,7 @@ def load_gigaverbo_v2_synth(calibration_samples, eval_ds_ratio=None):
         split="train",
         streaming=True,
     )
-    ds = ds.shuffle().take(calibration_samples)
+    ds = ds.shuffle(seed=seed).take(num_samples)
     
     # From iterable dataset (streaming) to normal dataset
     ds = Dataset.from_list(list(ds))
@@ -24,6 +24,7 @@ def load_gigaverbo_v2_synth(calibration_samples, eval_ds_ratio=None):
     if eval_ds_ratio:
         ds = ds.train_test_split(
             test_size=eval_ds_ratio,
+            seed=seed,
         )
         train_ds = ds["train"]
         eval_ds = ds["test"]
@@ -33,25 +34,26 @@ def load_gigaverbo_v2_synth(calibration_samples, eval_ds_ratio=None):
 
     dataset_info = {
         "dataset_name": dataset_name,
-        "calibration_samples": calibration_samples,
+        "num_samples": num_samples,
         "eval_ds_ratio": eval_ds_ratio,
         "train_ds_length": len(train_ds),
         "eval_ds_length": len(eval_ds) if eval_ds else 0,
+        "seed": seed
     }
 
     return train_ds, eval_ds, dataset_info
 
 
-def load_wikipedia_pt(calibration_samples, eval_ds_ratio=None):
+def load_wikipedia_pt(num_samples, eval_ds_ratio=None, seed=42):
     # Loads with streaming to avoid downloading the entire dataset.
-    dataset_name = "TucanoBR/wikipedia-PT",
+    dataset_name = "TucanoBR/wikipedia-PT"
 
     ds = load_dataset(
         dataset_name,
         split="train",
         streaming=True,
     )
-    ds = ds.shuffle().take(calibration_samples)
+    ds = ds.shuffle(seed=seed).take(num_samples)
     
     # From iterable dataset (streaming) to normal dataset
     ds = Dataset.from_list(list(ds))
@@ -63,6 +65,7 @@ def load_wikipedia_pt(calibration_samples, eval_ds_ratio=None):
     if eval_ds_ratio:
         ds = ds.train_test_split(
             test_size=eval_ds_ratio,
+            seed=seed
         )
         train_ds = ds["train"]
         eval_ds = ds["test"]
@@ -72,29 +75,30 @@ def load_wikipedia_pt(calibration_samples, eval_ds_ratio=None):
 
     dataset_info = {
         "dataset_name": dataset_name,
-        "calibration_samples": calibration_samples,
+        "num_samples": num_samples,
         "eval_ds_ratio": eval_ds_ratio,
         "train_ds_length": len(train_ds),
         "eval_ds_length": len(eval_ds) if eval_ds else 0,
+        "seed": seed
     }
 
     return train_ds, eval_ds, dataset_info
 
 
-def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
+def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None, seed=42):
     # Loads with streaming to avoid downloading the entire dataset.
-    dataset_name = "HuggingFaceTB/cosmopedia",
+    dataset_name = "HuggingFaceTB/cosmopedia"
     subsets = ["stories", "wikihow", "openstax", "web_samples_v1"]
 
     ds_subsets = []
     for subset in subsets:
         ds = load_dataset(
-            "HuggingFaceTB/cosmopedia",
+            dataset_name,
             subset,
             split="train",
             streaming=True,
         )
-        ds = ds.shuffle().take(samples_per_subset)
+        ds = ds.shuffle(seed=seed).take(samples_per_subset)
         ds_subsets.append(ds)
     ds = concatenate_datasets(ds_subsets)
     
@@ -109,6 +113,7 @@ def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
     if eval_ds_ratio:
         ds = ds.train_test_split(
             test_size=eval_ds_ratio,
+            seed=seed
         )
         train_ds = ds["train"]
         eval_ds = ds["test"]
@@ -122,11 +127,12 @@ def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
         "samples_per_subset": samples_per_subset,
         "train_ds_length": len(train_ds),
         "eval_ds_length": len(eval_ds) if eval_ds else 0,
+        "seed": seed
     }
     return train_ds, eval_ds, dataset_info
 
 
-def load_wikitext_pruning(calibration_samples):
+def load_wikitext_pruning(num_samples):
     ds = load_dataset(
         "Salesforce/wikitext", "wikitext-2-v1",
         split="train",
@@ -135,14 +141,14 @@ def load_wikitext_pruning(calibration_samples):
         lambda example: example["text"] is not None
         and len(example["text"].strip()) > 0
     )
-    ds = ds.shuffle().select(range(calibration_samples))
+    ds = ds.shuffle().select(range(num_samples))
     ds = ds.remove_columns(
         [col for col in ds.column_names if col != "text"]
     )
     return ds
 
 
-def load_lambada_depth_pruning(calibration_samples): 
+def load_lambada_depth_pruning(num_samples): 
     ds = load_dataset(
         "cimec/lambada",
         split="train",
@@ -151,7 +157,7 @@ def load_lambada_depth_pruning(calibration_samples):
         lambda example: example["text"] is not None
         and len(example["text"].strip()) > 0
     )
-    ds = ds.shuffle().select(range(calibration_samples))
+    ds = ds.shuffle().select(range(num_samples))
 
     ds = ds.remove_columns(
         [col for col in ds.column_names if col != "text"]
@@ -160,12 +166,12 @@ def load_lambada_depth_pruning(calibration_samples):
     return ds
 
 
-def load_winogrande_depth_pruning(calibration_samples):
+def load_winogrande_depth_pruning(num_samples):
     ds = load_dataset(
         "allenai/winogrande", "winogrande_xl",
         split="train",
     )
-    ds = ds.shuffle().select(range(calibration_samples))
+    ds = ds.shuffle().select(range(num_samples))
 
     def format_ds(example):
         option1 = example["option1"]
@@ -190,12 +196,12 @@ def load_winogrande_depth_pruning(calibration_samples):
     return ds
 
 
-def load_xwinograd_pt_depth_pruning(calibration_samples):
+def load_xwinograd_pt_depth_pruning(num_samples):
     ds = load_dataset(
         "Muennighoff/xwinograd", "pt",
         split="train",
     )
-    ds = ds.shuffle().select(range(calibration_samples))
+    ds = ds.shuffle().select(range(num_samples))
 
     def format_ds(example):
         option1 = example["option1"]
@@ -220,7 +226,7 @@ def load_xwinograd_pt_depth_pruning(calibration_samples):
     return ds
 
 
-def load_alpaca(calibration_samples):
+def load_alpaca(num_samples):
     ds = load_dataset(
         "tatsu-lab/alpaca",
         split="train",
@@ -229,7 +235,7 @@ def load_alpaca(calibration_samples):
         lambda example: example["text"] is not None
         and len(example["text"].strip()) > 0
     )
-    ds = ds.shuffle().select(range(calibration_samples))
+    ds = ds.shuffle().select(range(num_samples))
 
     ds = ds.remove_columns(
         [col for col in ds.column_names if col != "text"]

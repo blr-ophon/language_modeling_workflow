@@ -3,6 +3,7 @@ import time
 import gc
 import pandas as pd
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import PeftConfig, PeftModel
 from datasets import load_from_disk
 from vllm import SamplingParams
 from lm_eval.models.huggingface import HFLM
@@ -23,6 +24,8 @@ import yaml
 def full_evaluate(cfg, device, output_path=None, wandb_run=None):
 
     model_path = cfg["model"]
+    adapter_path = cfg["peft_adapter"]
+
     benchmark_cfg = cfg["benchmark"]
     use_vllm = benchmark_cfg["use_vllm"]
     benchmark_tasks = benchmark_cfg["tasks"]
@@ -51,13 +54,15 @@ def full_evaluate(cfg, device, output_path=None, wandb_run=None):
 
         vllm_engine, lm_eval_results = run_benchmarks_vllm(
             model_path, tokenizer, benchmark_tasks,
+            adapter_path,
             gpu_memory_utilization=gpu_memory_utilization
         )
         model = vllm_engine.model
 
     else:
         model, lm_eval_results = run_benchmarks(
-            model_path, tokenizer, benchmark_tasks
+            model_path, tokenizer, benchmark_tasks,
+            adapter_path
         )
 
     speed_results = measure_inference_time(
@@ -133,50 +138,48 @@ def measure_inference_time(model, tokenizer, device, use_vllm=False, max_new_tok
     }
 
 
-def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks,
-                        batch_size="auto", max_model_len=2048,
-                        gpu_memory_utilization=0.8):
+def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks, adapter_path=None,
+                        batch_size="auto", max_model_len=2048, gpu_memory_utilization=0.8):
+
+    max_lora_rank = 16          # Dummy value
+    if adapter_path is not None:
+        config = PeftConfig.from_pretrained(adapter_path)
+        max_lora_rank = config.r
+
     model_vllm = VLLM(
         pretrained=model_path,
+        lora_local_path=adapter_path,
+        max_lora_rank=max_lora_rank,
+        dtype="bfloat16",
         gpu_memory_utilization=gpu_memory_utilization,
         # Disables CUDA graphs. Faster startup, slower inference
         # enforce_eager=True,
         max_model_len=max_model_len,
     )
-
     lm_eval_results = lm_eval.simple_evaluate(
-        model=model_vllm,
-        tasks=benchmark_tasks,
-        batch_size=batch_size,
+        model=model_vllm, tasks=benchmark_tasks, batch_size=batch_size,
     )
-
     return model_vllm, lm_eval_results
 
 
-def run_benchmarks(model_path, tokenizer, benchmark_tasks,
+def run_benchmarks(model_path, tokenizer, benchmark_tasks, adapter_path=None,
                    batch_size="auto", max_batch_size=4):
-
     model = AutoModelForCausalLM.from_pretrained(
         model_path,
-        device_map="auto"
+        dtype=torch.bfloat16,      # without this a bf16 checkpoint loads as fp32: 2x memory
+        device_map="auto",
     )
-
+    if adapter_path is not None:
+        model = PeftModel.from_pretrained(model, adapter_path)
     model.eval()
 
-    # Wrap the existing model; do not reload it.
     eval_model = HFLM(
         pretrained=model,
         tokenizer=tokenizer,
         batch_size=batch_size,
         max_batch_size=max_batch_size,
     )
-
-    lm_eval_results = lm_eval.simple_evaluate(
-        model=eval_model,
-        tasks=benchmark_tasks,
-        num_fewshot=0,
-    )
-
+    lm_eval_results = lm_eval.simple_evaluate(model=eval_model, tasks=benchmark_tasks, num_fewshot=0)
     return model, lm_eval_results
 
 
