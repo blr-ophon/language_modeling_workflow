@@ -153,7 +153,7 @@ def main():
 
     elif args.command == "distill":
         # train_ds, eval_ds, ds_config_1 = load_gigaverbo_v2_synth(5000, eval_ds_ratio=0.1)
-        train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(5000, eval_ds_ratio=0.1)
+        train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(10, eval_ds_ratio=0.1)
         # train_ds, eval_ds = load_wikipedia_pt(500)
 
         if wandb_run:
