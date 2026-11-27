@@ -10,6 +10,7 @@ from liger_kernel.transformers.fused_linear_cross_entropy import LigerFusedLinea
 # NOTE: Teacher and student should be on the same device;
 #       otherwise teacher_head.weight.to(device) copies ~1 GB every step.
 # TODO: Study this code. Implement skew-kld
+# TODO: Mask padding tokens in hidden loss
 
 
 class DistillConfig(SFTConfig):

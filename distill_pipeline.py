@@ -1,20 +1,15 @@
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from utils import profile_sequence_lengths, log_seq_length_histogram
 from distill_trainer import DistillConfig, DistillTrainer
-from peft_utils import load_peft_model
+from peft_utils import load_peft_model, merge_peft_adapter
+from peft import PeftConfig
 import wandb
 
 
-def distill_model(cfg, device, teacher_device, train_ds, eval_ds, output_path=None, wandb_run=None):
-    distill_cfg = cfg["distillation"]
-
-    # TODO: handle quantization, peft model loading and library handling here
-
-    distill(cfg, device, device, train_ds, eval_ds, output_path, wandb_run)
-
-
-def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_path=None, wandb_run=None):
+def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, output_path=None, wandb_run=None):
     model_path = cfg["model"]
+    peft_adapter_path = cfg["peft_adapter"]
+
     distill_cfg = cfg["distillation"]
     teacher_model_path = distill_cfg["teacher_model"]
     mapping_strategy = distill_cfg["mapping_strategy"]
@@ -50,7 +45,7 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
     gradient_checkpointing = distill_cfg["gradient_checkpointing"]
     gradient_checkpointing_kwargs = {}
     if gradient_checkpointing["enabled"]:
-        gradient_checkpointing_kwargs={
+        gradient_checkpointing_kwargs = {
             "offload": gradient_checkpointing["offload"],
             "every_n_layers": gradient_checkpointing["every_n_layers"],
         }
@@ -62,18 +57,49 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
     logging_steps = distill_cfg["logging_steps"]
     last_checkpoint = distill_cfg["last_checkpoint"]
 
-    # Load model
+    use_unsloth = distill_cfg["use_unsloth"]
 
+    # Load model
     peft_cfg = distill_cfg["peft"]
-    if peft_cfg["enabled"]:
-        model, tokenizer = load_peft_model(peft_cfg, model_path,
-                                           is_bf16, max_length)
+
+    peft_enabled = peft_cfg["enabled"]
+    load_in_4bit = peft_cfg["load_in_4bit"]
+    merge_adapter = peft_cfg["merge_adapter"]
+
+    if peft_enabled:
+
+        if last_checkpoint is not None:
+            # Retrieve original LoRA configuration
+            # When using last checkpoint, you must load base model and
+            # create a new adapter identical to the one used, instead of
+            # loading it. The checkpoint will load weights from training
+
+            config = PeftConfig.from_pretrained(peft_adapter_path)
+            peft_cfg = {
+                "lora_rank": config.r,
+                "lora_alpha": config.lora_alpha,
+                "target_modules": config.target_modules
+                }
+
+        model, tokenizer = load_peft_model(
+            model_path=model_path,
+            adapter_path=None if last_checkpoint else peft_adapter_path,
+            is_bf16=is_bf16,
+            max_length=max_length,
+            load_in_4bit=load_in_4bit,
+            peft_config=peft_cfg,
+            is_trainable=True,
+            use_unsloth=use_unsloth,
+        )
+
     else:
+        # TODO: Unsloth without LoRA
         model = AutoModelForCausalLM.from_pretrained(
             model_path,
             torch_dtype="auto",
             device_map=device,
         )
+
         tokenizer = AutoTokenizer.from_pretrained(model_path)
 
     if gradient_checkpointing:
@@ -104,7 +130,6 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
     })
     print("Quantized:", getattr(model, "is_quantized", False))
 
-
     # Dataset handling. Template etc. TODO
 
     # TODO: log histogram to wandb
@@ -113,16 +138,6 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
         train_dataset, tokenizer, messages_column=None
     )
     log_seq_length_histogram(lengths, plt, output_path, wandb_run)
-    if wandb_run:
-        wandb_run.log({
-        })
-        wandb_run.config.update({
-            "user_config": {
-                "train_ds_length": len(train_dataset),
-                "eval_ds_length": len(eval_dataset),
-            }
-        })
-
 
     kwargs = dict(
         mapping_strategy=mapping_strategy,
@@ -200,3 +215,7 @@ def distill(cfg, device, teacher_device, train_dataset, eval_dataset, output_pat
     if output_path:
         # TODO: handle overwrite
         trainer.save_model(output_path)
+
+        if peft_enabled and merge_adapter:
+            # TODO
+            pass

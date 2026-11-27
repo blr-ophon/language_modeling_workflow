@@ -26,18 +26,16 @@ from fine_tune import fine_tune
 #       a previous run. Same for continued finetuning.
 # TODO: Meticulously document everything, putting paper reference
 #       when needed.
-# TODO: Put dataset length as parameter to know how many samples
-#       were used.
-#       Put dataset information in prune_config, distill_config etc
 # TODO: assert datasets are in the desired format in pruning
 # TODO: Use pathlib correctly, pass output_path as paths not strings.
 #       see log_seq_length. start every function like that
 # TODO: Docstrings with args and returned values
 # TODO: A personal guide compiling tips and knowledge from different
 #       papers and books.
-# TODO: pass the config file as argument. This will allow you to
-#       automate sequential pipelines
 # TODO: Benchmark with lora adapter without merging model
+# TODO: Send config.yml to wandb
+# TODO: config files saved as artifacts can be retrieved and download from
+#       wandb using API. Make an argument for that
 
 
 def get_device():
@@ -119,6 +117,18 @@ def main():
                 notes=wandb_cfg["notes"],
             )
 
+        artifact = wandb.Artifact(
+            name="training-config",
+            type="config",
+        )
+
+        # Save config file as artifact.
+        artifact.add_file(
+            args.config,
+            name="config.yml",
+        )
+        wandb_run.log_artifact(artifact)
+
     # Execute cmd commands
 
     if args.command == "benchmark":
@@ -142,28 +152,43 @@ def main():
             })
 
     elif args.command == "distill":
-        # train_ds, eval_ds = load_cosmopedia_distill(500, eval_ds_ratio=0.1)
-        train_ds, eval_ds = load_gigaverbo_v2_synth(5000, eval_ds_ratio=0.1)
+        # train_ds, eval_ds, ds_config_1 = load_gigaverbo_v2_synth(5000, eval_ds_ratio=0.1)
+        train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(5000, eval_ds_ratio=0.1)
         # train_ds, eval_ds = load_wikipedia_pt(500)
-        distill_model(cfg, device, device, train_ds, eval_ds, output_path, wandb_run)
+
         if wandb_run:
             wandb_run.config.update({
                 # Separate field to not conflict with SFTTrainer auto-saved parameters
-                "user_distill_config": cfg["distillation"]
+                "user_distill_config": cfg["distillation"],
+                "user_dataset_config": {
+                    "datasets": {
+                        "1": ds_config_1,
+                        # "ds_config2": ds_config2,
+                    }
+                }
             })
+
+        distill_model(cfg, device, device, train_ds, eval_ds, output_path, wandb_run)
 
     elif args.command == "build_ppl_task":
         train_ds, _ = load_cosmopedia_distill(500)
         build_custom_ppl_task(train_ds, "cosmopedia_ppl_custom")
 
     elif args.command == "sft":
-        train_ds, eval_ds = load_cosmopedia_distill(8, eval_ds_ratio=0.1)
-        fine_tune(cfg, device, train_ds, eval_ds, output_path, wandb_run)
+        train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(8, eval_ds_ratio=0.1)
         if wandb_run:
             wandb_run.config.update({
                 # Separate field to not conflict with SFTTrainer auto-saved parameters
-                "user_config": cfg["sft"]
+                "user_sft_config": cfg["sft"],
+                "user_dataset_config": {
+                    "datasets": {
+                        "1": ds_config_1,
+                        # "ds_config2": ds_config2,
+                    }
+                }
             })
+
+        fine_tune(cfg, device, train_ds, eval_ds, output_path, wandb_run)
 
 
 if __name__ == """__main__""":

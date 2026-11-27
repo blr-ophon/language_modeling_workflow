@@ -5,8 +5,10 @@ from datasets import get_dataset_config_names, load_dataset, Dataset
 
 def load_gigaverbo_v2_synth(calibration_samples, eval_ds_ratio=None):
     # Loads with streaming to avoid downloading the entire dataset.
+    dataset_name = "Polygl0t/gigaverbo-v2-synth"
+
     ds = load_dataset(
-        "Polygl0t/gigaverbo-v2-synth",
+        dataset_name,
         split="train",
         streaming=True,
     )
@@ -29,13 +31,23 @@ def load_gigaverbo_v2_synth(calibration_samples, eval_ds_ratio=None):
     else:
         train_ds = ds
 
-    return train_ds, eval_ds
+    dataset_info = {
+        "dataset_name": dataset_name,
+        "calibration_samples": calibration_samples,
+        "eval_ds_ratio": eval_ds_ratio,
+        "train_ds_length": len(train_ds),
+        "eval_ds_length": len(eval_ds) if eval_ds else 0,
+    }
+
+    return train_ds, eval_ds, dataset_info
 
 
 def load_wikipedia_pt(calibration_samples, eval_ds_ratio=None):
     # Loads with streaming to avoid downloading the entire dataset.
+    dataset_name = "TucanoBR/wikipedia-PT",
+
     ds = load_dataset(
-        "TucanoBR/wikipedia-PT",
+        dataset_name,
         split="train",
         streaming=True,
     )
@@ -58,11 +70,20 @@ def load_wikipedia_pt(calibration_samples, eval_ds_ratio=None):
     else:
         train_ds = ds
 
-    return train_ds, eval_ds
+    dataset_info = {
+        "dataset_name": dataset_name,
+        "calibration_samples": calibration_samples,
+        "eval_ds_ratio": eval_ds_ratio,
+        "train_ds_length": len(train_ds),
+        "eval_ds_length": len(eval_ds) if eval_ds else 0,
+    }
+
+    return train_ds, eval_ds, dataset_info
 
 
 def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
     # Loads with streaming to avoid downloading the entire dataset.
+    dataset_name = "HuggingFaceTB/cosmopedia",
     subsets = ["stories", "wikihow", "openstax", "web_samples_v1"]
 
     ds_subsets = []
@@ -95,7 +116,14 @@ def load_cosmopedia_distill(samples_per_subset, eval_ds_ratio=None):
     else:
         train_ds = ds
 
-    return train_ds, eval_ds
+    dataset_info = {
+        "dataset_name": dataset_name,
+        "subsets": subsets,
+        "samples_per_subset": samples_per_subset,
+        "train_ds_length": len(train_ds),
+        "eval_ds_length": len(eval_ds) if eval_ds else 0,
+    }
+    return train_ds, eval_ds, dataset_info
 
 
 def load_wikitext_pruning(calibration_samples):

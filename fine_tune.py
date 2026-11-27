@@ -3,6 +3,7 @@ import yaml
 import torch
 from trl import SFTConfig, SFTTrainer
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import PeftConfig
 from utils import profile_sequence_lengths, log_seq_length_histogram
 from peft_utils import load_peft_model
 
@@ -16,6 +17,8 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
     Fine-tune model using custom training configuration and kernels
     """
     model_path = cfg["model"]
+    peft_adapter_path = cfg["peft_adapter"]
+
     fine_tune_cfg = cfg["sft"]
 
     if output_path:
@@ -59,20 +62,50 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
     last_checkpoint = fine_tune_cfg["last_checkpoint"]
 
     liger_kernels = fine_tune_cfg["liger_kernels"]
+    use_unsloth = fine_tune_cfg["use_unsloth"]
 
     # Load model
     # TODO: Dtype and quantization handling
-
     peft_cfg = fine_tune_cfg["peft"]
-    if peft_cfg["enabled"]:
-        model, tokenizer = load_peft_model(peft_cfg, model_path,
-                                           is_bf16, max_length)
+
+    peft_enabled = peft_cfg["enabled"]
+    load_in_4bit = peft_cfg["load_in_4bit"]
+    merge_adapter = peft_cfg["merge_adapter"]
+
+    if peft_enabled:
+
+        if last_checkpoint is not None:
+            # Retrieve original LoRA configuration
+            # When using last checkpoint, you must load base model and
+            # create a new adapter identical to the one used, instead of
+            # loading it. The checkpoint will load weights from training
+
+            config = PeftConfig.from_pretrained(peft_adapter_path)
+            peft_cfg = {
+                "lora_rank": config.r,
+                "lora_alpha": config.lora_alpha,
+                "target_modules": config.target_modules
+                }
+
+        model, tokenizer = load_peft_model(
+            model_path=model_path,
+            adapter_path=None if last_checkpoint else peft_adapter_path,
+            is_bf16=is_bf16,
+            max_length=max_length,
+            load_in_4bit=load_in_4bit,
+            peft_config=peft_cfg,
+            is_trainable=True,
+            use_unsloth=use_unsloth,
+        )
+
     else:
+        # TODO: Unsloth without LoRA
         model = AutoModelForCausalLM.from_pretrained(
             model_path,
             torch_dtype="auto",
             device_map=device,
         )
+
         tokenizer = AutoTokenizer.from_pretrained(model_path)
 
     if gradient_checkpointing:
@@ -90,13 +123,6 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
         train_dataset, tokenizer, messages_column=None
     )
     log_seq_length_histogram(lengths, plt, output_path, wandb_run)
-    if wandb_run:
-        wandb_run.config.update({
-            "user_config": {
-                "train_ds_length": len(train_dataset),
-                "eval_ds_length": len(eval_dataset),
-            }
-        })
 
     kwargs = dict(
         use_liger_kernel=liger_kernels,
@@ -164,4 +190,9 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
 
     trainer.train(resume_from_checkpoint=last_checkpoint)
     if output_path:
+        # TODO: handle overwrite
         trainer.save_model(output_path)
+
+        if peft_enabled and merge_adapter:
+            # TODO
+            pass
