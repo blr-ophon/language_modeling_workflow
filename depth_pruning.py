@@ -8,6 +8,7 @@ from transformers import DataCollatorWithPadding
 from utils import print_sorted_importance
 
 # TODO: Put inside class DepthPruner and pass a config to it.
+# TODO: CRITICAL: Do not calculate similarities with padding tokens
 
 
 def depth_prune(model, tokenizer, device, dataset, prune_ratio,

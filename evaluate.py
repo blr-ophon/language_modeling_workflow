@@ -245,6 +245,7 @@ def output_results(lm_eval_results, speed_results,
                 dataframe=benchmark_table
             )
         })
+        wandb_run.log(lm_eval_results["results"])
 
     if output_path is not None:
         save_benchmark_csv(benchmark_table, output_path)

@@ -32,10 +32,9 @@ from fine_tune import fine_tune
 # TODO: Docstrings with args and returned values
 # TODO: A personal guide compiling tips and knowledge from different
 #       papers and books.
-# TODO: Benchmark with lora adapter without merging model
-# TODO: Send config.yml to wandb
 # TODO: config files saved as artifacts can be retrieved and download from
 #       wandb using API. Make an argument for that
+# TODO: Samples of generated text as artifacts for a quick inspection
 
 
 def get_device():
@@ -135,8 +134,8 @@ def main():
         full_evaluate(cfg, device, output_path, wandb_run=wandb_run)
 
     elif args.command == "prune":
-        ds1, _, ds1_info = load_gigaverbo_v2_synth(10)
-        ds2, _, ds2_info = load_wikipedia_pt(10)
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(1000)
+        ds2, _, ds2_info = load_wikipedia_pt(1000)
         ds = concatenate_datasets([ds1, ds2])
 
         prune_cfg = cfg["prune"]
@@ -155,7 +154,7 @@ def main():
         prune_model(cfg, device, ds, output_path, wandb_run)
 
     elif args.command == "distill":
-        train_ds, eval_ds, ds_config_1 = load_gigaverbo_v2_synth(2500, eval_ds_ratio=0.1)
+        train_ds, eval_ds, ds_config_1 = load_gigaverbo_v2_synth(10000, eval_ds_ratio=0.1)
         # train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(400, eval_ds_ratio=0.1)
         # train_ds, eval_ds = load_wikipedia_pt(500)
 
