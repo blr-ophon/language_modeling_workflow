@@ -16,6 +16,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
     loss_alpha = distill_cfg["loss_alpha"]
     loss_beta = distill_cfg["loss_beta"]
     loss_gamma = distill_cfg["loss_gamma"]
+    use_fdd = distill_cfg["use_fdd"]
 
     if output_path:
         save_strategy = "steps"
@@ -23,6 +24,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
         save_strategy = "no"
 
     last_checkpoint = distill_cfg["last_checkpoint"]
+
     epochs = distill_cfg["epochs"]
     train_batch_size = distill_cfg["train_batch_size"]
     eval_batch_size = distill_cfg["eval_batch_size"]
@@ -55,7 +57,6 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
     save_steps = distill_cfg["save_steps"]
     save_total_limit = distill_cfg["save_total_limit"]
     logging_steps = distill_cfg["logging_steps"]
-    last_checkpoint = distill_cfg["last_checkpoint"]
 
     use_unsloth = distill_cfg["use_unsloth"]
 
@@ -101,7 +102,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
 
         tokenizer = AutoTokenizer.from_pretrained(model_path)
 
-    if gradient_checkpointing:
+    if gradient_checkpointing["enabled"]:
         # Disable KV cache
         model.config.use_cache = False
 
@@ -144,6 +145,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
         loss_alpha=loss_alpha,
         loss_beta=loss_beta,
         loss_gamma=loss_gamma,
+        use_fdd=use_fdd,
 
         bf16=is_bf16,
         fp16=(not is_bf16),
@@ -155,8 +157,8 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
         warmup_ratio=warmup_ratio,
         optim=optimizer,
         weight_decay=weight_decay,
-        learning_rate=learning_rate,       # Recommended in qlora paper for
-                                           # models below 33B.
+        learning_rate=learning_rate,
+
         # Data preloading
         dataloader_pin_memory=True,
         dataloader_num_workers=4,

@@ -11,10 +11,14 @@ from my_data import (
     load_winogrande_depth_pruning, load_xwinograd_pt_depth_pruning,
     load_lambada_depth_pruning, load_wikitext_pruning, load_cosmopedia_distill,
     load_gigaverbo_v2_synth, load_wikipedia_pt,
+    load_tiny_stories, load_cosmopedia_v2
     )
+
+# TODO: each one of those a class inside a module
 from pruning_pipeline import prune_model
 from distill_pipeline import distill_model
 from fine_tune import fine_tune
+from pre_training import pre_train
 
 
 # TODO: Command push model, benchmarks and logs to hub.
@@ -35,6 +39,8 @@ from fine_tune import fine_tune
 # TODO: config files saved as artifacts can be retrieved and download from
 #       wandb using API. Make an argument for that
 # TODO: Samples of generated text as artifacts for a quick inspection
+# TODO: Log datasets individually. If you are doing a test suite and it crashes,
+#       you can come back from the ones that failed or discard them.
 
 
 def get_device():
@@ -42,10 +48,6 @@ def get_device():
     if torch.accelerator.is_available():
         device = torch.accelerator.current_accelerator()
     return device
-
-
-def distill(cfg):
-    pass
 
 
 def main():
@@ -154,9 +156,11 @@ def main():
         prune_model(cfg, device, ds, output_path, wandb_run)
 
     elif args.command == "distill":
-        train_ds, eval_ds, ds_config_1 = load_gigaverbo_v2_synth(10000, eval_ds_ratio=0.1)
+        train_ds_1, eval_ds_1, ds_config_1 = load_gigaverbo_v2_synth(70, eval_ds_ratio=0.1)
         # train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(400, eval_ds_ratio=0.1)
-        # train_ds, eval_ds = load_wikipedia_pt(500)
+        train_ds_2, eval_ds_2, ds_config_2 = load_wikipedia_pt(70, eval_ds_ratio=0.1)
+        train_ds = concatenate_datasets([train_ds_1, train_ds_2])
+        eval_ds = concatenate_datasets([eval_ds_1, eval_ds_2])
 
         if wandb_run:
             wandb_run.config.update({
@@ -165,7 +169,7 @@ def main():
                 "user_dataset_config": {
                     "datasets": {
                         "1": ds_config_1,
-                        # "ds_config2": ds_config2,
+                        "2": ds_config_2,
                     }
                 }
             })
@@ -191,6 +195,22 @@ def main():
             })
 
         fine_tune(cfg, device, train_ds, eval_ds, output_path, wandb_run)
+
+    elif args.command == "pretrain":
+        train_ds, eval_ds, ds_info = load_tiny_stories(1000, 0.1)
+        # train_ds, eval_ds, ds_info = load_cosmopedia_v2(1000, 0.1)
+        if wandb_run:
+            wandb_run.config.update({
+                # Separate field to not conflict with SFTTrainer auto-saved parameters
+                "user_sft_config": cfg["pretrain"],
+                "user_dataset_config": {
+                    "datasets": {
+                        "1": ds_info,
+                    }
+                }
+            })
+
+        pre_train(cfg, device, train_ds, eval_ds, output_path, wandb_run)
 
 
 if __name__ == """__main__""":

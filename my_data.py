@@ -3,6 +3,88 @@ from huggingface_hub import HfApi
 from datasets import get_dataset_config_names, load_dataset, Dataset
 
 
+def load_cosmopedia_v2(num_samples, eval_ds_ratio=None, seed=42):
+    # Loads with streaming to avoid downloading the entire dataset.
+    dataset_name = "HuggingFaceTB/smollm-corpus"
+    subset = "cosmopedia-v2"
+
+    ds = load_dataset(
+        dataset_name,
+        subset,
+        split="train",
+        streaming=True,
+    )
+    ds = ds.shuffle(seed=seed).take(num_samples)
+    
+    # From iterable dataset (streaming) to normal dataset
+    ds = Dataset.from_list(list(ds))
+    ds = ds.remove_columns(
+        [col for col in ds.column_names if col != "text"]
+    )
+
+    train_ds, eval_ds = (None, None)
+
+    if eval_ds_ratio:
+        ds = ds.train_test_split(
+            test_size=eval_ds_ratio,
+            seed=seed
+        )
+        train_ds = ds["train"]
+        eval_ds = ds["test"]
+
+    else:
+        train_ds = ds
+
+    dataset_info = {
+        "dataset_name": dataset_name,
+        "subset": subset,
+        "num_samples": num_samples,
+        "train_ds_length": len(train_ds),
+        "eval_ds_length": len(eval_ds) if eval_ds else 0,
+        "seed": seed
+    }
+    return train_ds, eval_ds, dataset_info
+
+
+def load_tiny_stories(num_samples, eval_ds_ratio=None, seed=42):
+    dataset_name = "roneneldan/TinyStories"
+    ds = load_dataset(
+        dataset_name,
+        split="train",
+        streaming=True,
+    )
+    ds = ds.shuffle(seed=seed).take(num_samples)
+    
+    # From iterable dataset (streaming) to normal dataset
+    ds = Dataset.from_list(list(ds))
+    ds = ds.remove_columns(
+        [col for col in ds.column_names if col != "text"]
+    )
+
+    train_ds, eval_ds = (None, None)
+    if eval_ds_ratio:
+        ds = ds.train_test_split(
+            test_size=eval_ds_ratio,
+            seed=seed,
+        )
+        train_ds = ds["train"]
+        eval_ds = ds["test"]
+
+    else:
+        train_ds = ds
+
+    dataset_info = {
+        "dataset_name": dataset_name,
+        "num_samples": num_samples,
+        "eval_ds_ratio": eval_ds_ratio,
+        "train_ds_length": len(train_ds),
+        "eval_ds_length": len(eval_ds) if eval_ds else 0,
+        "seed": seed
+    }
+
+    return train_ds, eval_ds, dataset_info
+
+
 def load_gigaverbo_v2_synth(num_samples, eval_ds_ratio=None, seed=42):
     # Loads with streaming to avoid downloading the entire dataset.
     dataset_name = "Polygl0t/gigaverbo-v2-synth"

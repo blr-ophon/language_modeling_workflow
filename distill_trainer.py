@@ -15,7 +15,8 @@ from liger_kernel.transformers.fused_linear_cross_entropy import LigerFusedLinea
 
 class DistillConfig(SFTConfig):
     def __init__(self, *args, mapping_strategy, alpha=0.5, temperature=2.0,
-                 student_device, loss_alpha, loss_beta, loss_gamma, **kwargs):
+                 student_device, loss_alpha, loss_beta, loss_gamma, 
+                 use_fdd=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.alpha = alpha
         self.temperature = temperature
@@ -24,6 +25,7 @@ class DistillConfig(SFTConfig):
         self.loss_alpha = loss_alpha
         self.loss_beta = loss_beta
         self.loss_gamma = loss_gamma
+        self.use_fdd = use_fdd
 
 
 class DistillTrainer(SFTTrainer):
@@ -127,6 +129,7 @@ class DistillTrainer(SFTTrainer):
         alpha = self.args.loss_alpha          # weight of the task loss (CE)
         beta = self.args.loss_beta            # weight of the logit KD term (before T^2)
         gamma = self.args.loss_gamma          # weight of the hidden-state alignment
+        use_fdd = self.args.use_fdd           # Align layer distance instead of activations
         T = self.args.temperature             # KD temperature (CE always uses T=1)
 
         # Eval / predict: nothing to distil. Keep the stock forward so
@@ -207,7 +210,10 @@ class DistillTrainer(SFTTrainer):
 
             # student layer i <-> teacher layer layer_map[i]  (see _map_layers)
             layer_map = self._map_layers(list(range(len(t_layers))), list(range(len(s_layers))))
-            loss_hidden = self.calculate_hidden_loss(s_layers, t_layers, layer_map, token_mask)
+            if use_fdd is True:
+                loss_hidden = self.calculate_layer_distance_loss(s_layers, t_layers, layer_map, token_mask)
+            else:
+                loss_hidden = self.calculate_hidden_loss(s_layers, t_layers, layer_map, token_mask)
             loss = loss + gamma * loss_hidden
 
         # ---- 8. Logging: guard so it fires once per logging step, not per microbatch.
@@ -231,6 +237,51 @@ class DistillTrainer(SFTTrainer):
         if return_outputs:
             return loss, SimpleNamespace(loss=loss.detach())
         return loss
+
+    # ------------------------------------------------------- Activation distance alignment
+
+    def calculate_layer_distance_loss(self, student_hidden_states, teacher_hidden_states,
+                                      layer_map, token_mask=None):
+        """
+        student_hidden_states : list of [B, T, Hs], one per student layer (embedding removed)
+        teacher_hidden_states : list of [B, T, Ht], one per teacher layer (embedding removed)
+        layer_map             : list of length len(student); layer_map[i] is the teacher
+                                layer index paired with student layer i
+        token_mask            : optional [B*T] bool, real tokens only
+        """
+        # Reduce the teacher stack down to the layers we actually compare against.
+        teacher_hidden_states = [teacher_hidden_states[i] for i in layer_map]
+        assert len(teacher_hidden_states) == len(student_hidden_states)
+        assert len(student_hidden_states) != 0
+
+        # Distance between a layer and the next one activation
+        distance_similarities = []
+        for i in range(len(student_hidden_states) - 1):
+            hs = student_hidden_states[i]
+            hs_next = student_hidden_states[i+1]
+            ths = teacher_hidden_states[i]
+            ths_next = teacher_hidden_states[i+1]
+
+            hs = hs.reshape(-1, hs.shape[-1])
+            hs_next = hs_next.reshape(-1, hs_next.shape[-1])
+            ths = ths.reshape(-1, ths.shape[-1])
+            ths_next = ths_next.reshape(-1, ths_next.shape[-1])
+
+            if token_mask is not None:
+                hs, ths = hs[token_mask], ths[token_mask]
+                hs_next, ths_next = hs_next[token_mask], ths_next[token_mask]
+            if hs.shape[0] == 0:                         # fully masked microbatch
+                continue
+
+            tch_distance = ths_next - ths
+            std_distance = hs_next - hs
+
+            distance_similarities.append(F.cosine_similarity(std_distance, tch_distance, dim=-1).mean())
+
+        if not distance_similarities:
+            return student_hidden_states[0].new_tensor(0.0)
+
+        return 1 - torch.stack(distance_similarities).mean()
 
     # ------------------------------------------------------- hidden alignment
 
@@ -263,6 +314,9 @@ class DistillTrainer(SFTTrainer):
 
             # mean over tokens of this layer, then mean over layers
             layer_similarities.append(F.cosine_similarity(hs, ths, dim=-1).mean())
+
+        if not layer_similarities:
+            return student_hidden_states[0].new_tensor(0.0)
 
         return 1 - torch.stack(layer_similarities).mean()
 
