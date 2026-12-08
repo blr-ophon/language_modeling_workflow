@@ -19,6 +19,7 @@ from pruning_pipeline import prune_model
 from distill_pipeline import distill_model
 from fine_tune import fine_tune
 from pre_training import pre_train
+from prune_profile import prune_profile
 
 
 # TODO: Command push model, benchmarks and logs to hub.
@@ -73,6 +74,7 @@ def main():
     subparsers.add_parser("push_to_hub")
     subparsers.add_parser("build_ppl_task")
     subparsers.add_parser("sft")
+    subparsers.add_parser("prune_profile")
 
     args = parser.parse_args()
 
@@ -214,6 +216,12 @@ def main():
             })
 
         pre_train(cfg, device, train_ds, eval_ds, output_path, wandb_run)
+
+    elif args.command == "prune_profile":
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(30)
+        ds2, _, ds2_info = load_wikipedia_pt(20)
+        ds = concatenate_datasets([ds1, ds2])
+        prune_profile(cfg, device, ds, output_path, wandb_run)
 
 
 if __name__ == """__main__""":

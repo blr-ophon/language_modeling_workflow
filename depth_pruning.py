@@ -27,32 +27,33 @@ def depth_prune(model, tokenizer, device, dataset,
         # NOTE: This will keep the new model in the same device as original
         model = copy.deepcopy(model)
 
-    def tokenize_example(example):
-        return tokenizer(
-            example["text"],
-            truncation=True,
-            max_length=max_length,
+
+    if removed_layers_ids is None:
+        def tokenize_example(example):
+            return tokenizer(
+                example["text"],
+                truncation=True,
+                max_length=max_length,
+            )
+
+        dataset = dataset.map(
+            tokenize_example,
+            remove_columns=dataset.column_names,
+        )
+        collator = DataCollatorWithPadding(tokenizer=tokenizer)
+
+        dataloader = DataLoader(
+            dataset,
+            batch_size=batch_size,
+            shuffle=True,
+            collate_fn=collator,
         )
 
-    dataset = dataset.map(
-        tokenize_example,
-        remove_columns=dataset.column_names,
-    )
-    collator = DataCollatorWithPadding(tokenizer=tokenizer)
-
-    dataloader = DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=True,
-        collate_fn=collator,
-    )
-
-    importance = calculate_layer_BI_importance(
-        model, dataloader, device
-    )
-    print_sorted_importance(importance)
+        importance = calculate_layer_BI_importance(
+            model, dataloader, device
+        )
+        print_sorted_importance(importance)
     
-    if removed_layers_ids is None:
         removed_layers_ids = select_layers_depth_pruning(
             model, importance, prune_ratio, protected_layers, max_removed_seq_length
         )
