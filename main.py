@@ -41,6 +41,9 @@ from pre_training import pre_train
 # TODO: Samples of generated text as artifacts for a quick inspection
 # TODO: Log datasets individually. If you are doing a test suite and it crashes,
 #       you can come back from the ones that failed or discard them.
+# TODO: Histogram with layer importances as in ShortenedLLama paper
+# TODO: Verify if throughput calculation looks like the one used on ShortenedLlama
+# TODO: Histogram with PPL, MMLU or any other benchmark against pruned layer
 
 
 def get_device():

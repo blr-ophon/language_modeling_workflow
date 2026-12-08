@@ -11,9 +11,10 @@ from utils import print_sorted_importance
 # TODO: CRITICAL: Do not calculate similarities with padding tokens
 
 
-def depth_prune(model, tokenizer, device, dataset, prune_ratio,
-                protected_layers, max_removed_seq_length,
-                batch_size, max_length, keep_original=False):
+def depth_prune(model, tokenizer, device, dataset,
+                batch_size, max_length, prune_ratio=0.25,
+                protected_layers=1, max_removed_seq_length=3,
+                removed_layers_ids=None, keep_original=False):
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
     """
@@ -46,21 +47,24 @@ def depth_prune(model, tokenizer, device, dataset, prune_ratio,
         collate_fn=collator,
     )
 
-    importance = calculate_layer_importance_cosine(
+    importance = calculate_layer_BI_importance(
         model, dataloader, device
     )
     print_sorted_importance(importance)
-    removed_layers_idx = select_layers_depth_pruning(
-        model, importance, prune_ratio, protected_layers, max_removed_seq_length
-    )
-    print(f"Removing layers: {removed_layers_idx}")
-    pruned_model = remove_layers(model, removed_layers_idx)
+    
+    if removed_layers_ids is None:
+        removed_layers_ids = select_layers_depth_pruning(
+            model, importance, prune_ratio, protected_layers, max_removed_seq_length
+        )
+
+    print(f"Removing layers: {removed_layers_ids}")
+    pruned_model = remove_layers(model, removed_layers_ids)
 
     # Update config
     if original_layer_types is not None:
         kept_layer_indices = [
             i for i in range(len(original_layer_types))
-            if i not in removed_layers_idx
+            if i not in removed_layers_ids
         ]
         pruned_model.config.layer_types = [
             original_layer_types[i] for i in kept_layer_indices
@@ -184,54 +188,15 @@ def select_layers_depth_pruning(
     return removed
 
 
-def batch_mean_importance(similarities, attention_mask, is_first_batch=False):
-    """
-    Averages similarities ignoring padding tokens and returns importance.
-    """
-    attention_mask = attention_mask.to(similarities.device)
-    valid_similarities = similarities * attention_mask
-    num_valid_tokens = attention_mask.sum()
-
-    if num_valid_tokens == 0:
-        if is_first_batch:
-            print("Warning: layer contained only padding tokens in this batch.")
-        return 0.0
-
-    mean_similarity = valid_similarities.sum() / num_valid_tokens
-
-    if not torch.isfinite(mean_similarity):
-        if is_first_batch:
-            print("Warning: layer generated non-finite similarity values.")
-        return 0.0
-
-    return 1.0 - mean_similarity
+################################################################################
+# BI importance
+# *) Shortened LLaMa
+################################################################################
 
 
-def setup_layer_hooks(model):
-    num_layers = len(model.model.layers)
-    layer_similarities = {}
-    hooks = []
-
-    def create_hook(layer_idx):
-        def hook(module, input, output):
-            input_tensor = input[0] if isinstance(input, tuple) else input
-            output_tensor = output[0] if isinstance(output, tuple) else output
-
-            layer_similarities[layer_idx] = F.cosine_similarity(input_tensor, output_tensor, dim=-1)
-
-        return hook
-
-    for i, layer in enumerate(model.model.layers):
-        hooks.append(
-            layer.register_forward_hook(create_hook(i))
-        )
-
-    return hooks, layer_similarities, num_layers
-
-
-def calculate_layer_importance_cosine(model, dataloader, device):
+def calculate_layer_BI_importance(model, dataloader, device):
     # Setup hooks. The similarities are stored in layer_similarities at each pass
-    hooks, layer_similarities, num_layers = setup_layer_hooks(model)
+    hooks, layer_similarities, num_layers = _setup_layer_hooks_for_similarities(model)
 
     layer_importance_log = {i: [] for i in range(num_layers)}
 
@@ -253,7 +218,7 @@ def calculate_layer_importance_cosine(model, dataloader, device):
                 if layer_idx not in layer_similarities:
                     raise RuntimeError(f"Layer {layer_idx} Hook failed.")
 
-                importance_scores = batch_mean_importance(
+                importance_scores = _batch_mean_BI_importance(
                     layer_similarities[layer_idx],
                     inputs["attention_mask"],
                     is_first_batch=(batch_idx == 0)
@@ -278,3 +243,48 @@ def calculate_layer_importance_cosine(model, dataloader, device):
         final_scores[layer_idx] = valid_scores.mean().item()
 
     return final_scores
+
+
+def _batch_mean_BI_importance(similarities, attention_mask, is_first_batch=False):
+    """
+    Averages similarities ignoring padding tokens and returns importance.
+    """
+    attention_mask = attention_mask.to(similarities.device)
+    valid_similarities = similarities * attention_mask
+    num_valid_tokens = attention_mask.sum()
+
+    if num_valid_tokens == 0:
+        if is_first_batch:
+            print("Warning: layer contained only padding tokens in this batch.")
+        return 0.0
+
+    mean_similarity = valid_similarities.sum() / num_valid_tokens
+
+    if not torch.isfinite(mean_similarity):
+        if is_first_batch:
+            print("Warning: layer generated non-finite similarity values.")
+        return 0.0
+
+    return 1.0 - mean_similarity
+
+
+def _setup_layer_hooks_for_similarities(model):
+    num_layers = len(model.model.layers)
+    layer_similarities = {}
+    hooks = []
+
+    def create_hook(layer_idx):
+        def hook(module, input, output):
+            input_tensor = input[0] if isinstance(input, tuple) else input
+            output_tensor = output[0] if isinstance(output, tuple) else output
+
+            layer_similarities[layer_idx] = F.cosine_similarity(input_tensor, output_tensor, dim=-1)
+
+        return hook
+
+    for i, layer in enumerate(model.model.layers):
+        hooks.append(
+            layer.register_forward_hook(create_hook(i))
+        )
+
+    return hooks, layer_similarities, num_layers

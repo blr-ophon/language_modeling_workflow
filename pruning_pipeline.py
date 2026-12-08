@@ -8,11 +8,9 @@ from width_pruning import width_prune
 
 
 #  TODO: add pruned layer list to prune_config
-#  TODO: Allow the user to specify the layers he wanst to prune
 
 
 def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
-    # TODO: to pruning_pipeline. Leave only a wrapper.
     # TODO: Both width and depth pruning are tokenizing the dataset, leave
     # tokenization on this function.
     model_path = cfg["model"]
@@ -39,6 +37,7 @@ def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
             max_removed_seq_length=prune_cfg["max_removed_seq_length"],
             batch_size=prune_cfg["batch_size"],
             max_length=prune_cfg["max_length"],
+            removed_layers_ids=prune_cfg["removed_layers_ids"],
             keep_original=False
         )
         depth_result = (

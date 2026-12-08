@@ -65,10 +65,12 @@ def full_evaluate(cfg, device, output_path=None, wandb_run=None):
             adapter_path
         )
 
-    speed_results = measure_inference_time(
-        model, tokenizer, device, use_vllm=use_vllm,
-        max_new_tokens=100,
-    )
+    speed_results = None
+    if benchmark_cfg["measure_inference"] is True:
+        speed_results = measure_inference_time(
+            model, tokenizer, device, use_vllm=use_vllm,
+            max_new_tokens=100,
+        )
 
     if use_vllm:
         _unload_vllm_model(vllm_engine)
@@ -226,20 +228,22 @@ def output_results(lm_eval_results, speed_results,
     # Save CSV
     benchmark_table.to_csv("benchmark_results.csv", index=False)
 
-    latency = speed_results["latency_per_token_ms"]
-    throughput = speed_results["tokens_per_second"]
+    if speed_results is not None:
+        latency = speed_results["latency_per_token_ms"]
+        throughput = speed_results["tokens_per_second"]
 
-    print("\n=== Inference Speed ===")
-    print(f"Latency per token: {latency:.2f} ms")
-    print(f"Throughput: {throughput:.2f} tokens/s")
+        print("\n=== Inference Speed ===")
+        print(f"Latency per token: {latency:.2f} ms")
+        print(f"Throughput: {throughput:.2f} tokens/s")
+
+        if wandb_run:
+            wandb_metrics = {
+                "inference/latency_per_token_ms": latency,
+                "inference/tokens_per_second": throughput,
+            }
+            wandb_run.log(wandb_metrics)
 
     if wandb_run:
-        wandb_metrics = {
-            "inference/latency_per_token_ms": latency,
-            "inference/tokens_per_second": throughput,
-        }
-
-        wandb_run.log(wandb_metrics)
         wandb_run.log({
             "benchmark/results_table": wandb.Table(
                 dataframe=benchmark_table
