@@ -1,6 +1,6 @@
 # model: "google/gemma-3-270m-it"
-model: "AIInstituteLNCC/manaca-1b-base"
-peft_adapter: null
+# model: "AIInstituteLNCC/manaca-1b-base"
+model: "Maykeye/TinyLLama-v0"
 
 local_save:
   # For benchmarks: Enable overwrite and put directory name
@@ -12,23 +12,30 @@ wandb:
   # For previous run just specify entity, project and id
   # Be sure to use the same model of that run
   enable_wandb: True
-  from_previous_run: True
-  previous_run_id: "omeorlcs"
+  from_previous_run: False
+  previous_run_id: ""
   entity: "blr-ophon-"
-  project: "Post-pruning distillation"
-  group: "gemma3-270m-it-Experiment-001"
-  name: "profiling"
+  project: "workflow_tests"
+  group: "profiling_test"
+  name: "profiling_2"
   notes: ""
 
 prune_profile:
-  depth_prune: True
-  depth_subjects:
-    - layer_ablation
-    - prune_ratio
-
-  width_prune: False            # TODO
-  max_width_prune_ratio: 0.7
-  width_prune_ratio_steps: 0.1
-  tasks:
+  benchmark_tasks:
     - wikitext
     - tinyMMLU
+  depth_prune: True
+  depth_profiling_options:
+    - single_layer_ablation
+    - layer_bi_importance
+    - prune_ratio
+  # For prune_ratio task
+  protected_edge_layers: 1
+  max_removed_seq_length: 3
+  max_depth_prune_ratio: 0.6
+  depth_prune_ratio_steps: 0.1
+
+  # Width prune
+  width_prune: True
+  max_width_prune_ratio: 0.6
+  width_prune_ratio_steps: 0.1

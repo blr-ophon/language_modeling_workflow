@@ -231,7 +231,8 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list, has_gate_activation):
     with torch.no_grad():
         # no_grad() because slicing parameters creates graph reference
         W_up = W_up[removed_neurons_mask, :].cpu()
-        W_gate = W_gate[removed_neurons_mask, :].cpu()
+        if has_gate_activation:
+            W_gate = W_gate[removed_neurons_mask, :].cpu()
         W_down = W_down[:, removed_neurons_mask].cpu()
 
     new_up = nn.Linear(
@@ -264,7 +265,6 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list, has_gate_activation):
 
     with torch.no_grad():
         new_up.weight.copy_(W_up)
-        new_gate.weight.copy_(W_gate)
         new_down.weight.copy_(W_down)
 
         if up_proj.bias is not None:
@@ -276,16 +276,20 @@ def remove_neurons_mlp(model, layer_idx, neuron_idx_list, has_gate_activation):
         mlp.up_proj = new_up
         mlp.down_proj = new_down
 
-        if has_gate_activation is True:
+        if has_gate_activation:
+            new_gate.weight.copy_(W_gate)
             if gate_proj.bias is not None:
                 new_gate.bias.copy_(gate_proj.bias[removed_neurons_mask])
             mlp.gate_proj = new_gate
 
     # Unload previous weights from accelerator and switch to new ones
 
-    del up_proj, gate_proj, down_proj
-    del W_up, W_gate, W_down
+    del up_proj, down_proj
+    del W_up, W_down
+    if has_gate_activation:
+        del gate_proj, W_gate
 
     mlp.up_proj = mlp.up_proj.to(accelerator)
-    mlp.gate_proj = mlp.gate_proj.to(accelerator)
+    if has_gate_activation:
+        mlp.gate_proj = mlp.gate_proj.to(accelerator)
     mlp.down_proj = mlp.down_proj.to(accelerator)

@@ -27,8 +27,6 @@ from prune_profile import prune_profile
 # TODO: Change width to mlp prune and depth to layer prune
 # TODO: Turn this workflow into a module so that you can 
 #       easily run it on notebooks if needed
-# TODO: Assert last modified checkpoint is used if logging to
-#       a previous run. Same for continued finetuning.
 # TODO: Meticulously document everything, putting paper reference
 #       when needed.
 # TODO: assert datasets are in the desired format in pruning
@@ -37,14 +35,11 @@ from prune_profile import prune_profile
 # TODO: Docstrings with args and returned values
 # TODO: A personal guide compiling tips and knowledge from different
 #       papers and books.
-# TODO: config files saved as artifacts can be retrieved and download from
-#       wandb using API. Make an argument for that
 # TODO: Samples of generated text as artifacts for a quick inspection
 # TODO: Log datasets individually. If you are doing a test suite and it crashes,
 #       you can come back from the ones that failed or discard them.
-# TODO: Histogram with layer importances as in ShortenedLLama paper
 # TODO: Verify if throughput calculation looks like the one used on ShortenedLlama
-# TODO: Histogram with PPL, MMLU or any other benchmark against pruned layer
+# TODO: Modularize config.yml into multiple config files in configs
 
 
 def get_device():
@@ -221,6 +216,15 @@ def main():
         ds1, _, ds1_info = load_gigaverbo_v2_synth(30)
         ds2, _, ds2_info = load_wikipedia_pt(20)
         ds = concatenate_datasets([ds1, ds2])
+        wandb_run.config.update({
+            "prune_profile_config": cfg["prune_profile"],
+            "prune_profile_datasets": {
+                "datasets": {
+                    "1": ds1_info,
+                    "2": ds2_info,
+                }
+            }
+        })
         prune_profile(cfg, device, ds, output_path, wandb_run)
 
 

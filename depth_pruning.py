@@ -13,7 +13,7 @@ from utils import print_sorted_importance
 
 def depth_prune(model, tokenizer, device, dataset,
                 batch_size, max_length, prune_ratio=0.25,
-                protected_layers=1, max_removed_seq_length=3,
+                protected_edge_layers=1, max_removed_seq_length=3,
                 removed_layers_ids=None, keep_original=False):
     """
     Dataset must be formatted with a 'text' collumn containing the entire prompt and answer
@@ -55,7 +55,7 @@ def depth_prune(model, tokenizer, device, dataset,
         print_sorted_importance(importance)
     
         removed_layers_ids = select_layers_depth_pruning(
-            model, importance, prune_ratio, protected_layers, max_removed_seq_length
+            model, importance, prune_ratio, protected_edge_layers, max_removed_seq_length
         )
 
     print(f"Removing layers: {removed_layers_ids}")
