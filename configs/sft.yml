@@ -1,0 +1,84 @@
+# model: "out/gemma-3-270m-it-pruned"
+# model: "out/gemma-3-270m-it-pruned-distill_03"
+# model: "Qwen/Qwen3.5-2B"
+model: "out/manaca-1b-base-pruned"
+# model: "google/gemma-3-270m-it"
+peft_adapter: null
+
+local_save:
+  enabled: False
+  name: "manaca-1b-base-sft"     # Name, not path. Will go in ./out
+  overwrite: False
+
+wandb:
+  # For previous run just specify entity, project and id
+  # Be sure to use the same model of that run
+  enable_wandb: False
+  from_previous_run: True
+  previous_run_id: "fxu9wfvh"
+  entity: "blr-ophon-"
+  project: "Post-pruning distillation"
+  group: "gemma3-270m-it-Experiment-001"
+  name: "sft"
+  notes: ""
+
+sft:
+  last_checkpoint: null
+  peft:
+    enabled: True
+    load_in_4bit: True
+    # Ignored if loading a ready adapter:
+    lora_rank: 8
+    lora_alpha: 8
+    target_modules:
+      - q_proj
+      - k_proj
+      - v_proj
+      - o_proj
+      - gate_proj
+      - up_proj
+      - down_proj
+  liger_kernels: False
+  use_unsloth: True
+  # FIXME: chat_template exists in config.yml but is not read in llm_swissknife/sft/fine_tune.py
+
+  epochs: 1
+  train_batch_size: 1
+  eval_batch_size: 1
+  eval_strategy: "epoch"
+  eval_steps: 10
+  gradient_accumulation_steps: 4
+
+  learning_rate: "1e-5"
+  optimizer: "adamw_bnb_8bit"
+  weight_decay: 0.001
+  warmup_ratio: 0
+
+  is_bf16: True
+  empty_cache_steps: 4            # Memory optimization. Decreases speed by 10% (4 steps)
+  gradient_checkpointing:         # Memory optimization with speed trade-off.
+    enabled: False
+    offload: True                 # Activation offloading. Will store segment activations
+                                  # in CPU and bring to GPU when needed in backprop
+    every_n_layers: 6             # Segment size. Smaller means more activations stored. Experiment with 2-6.
+
+  save_steps: 40
+  save_total_limit: 2
+  logging_steps: 5
+
+  # Truncation and packing
+  # https://huggingface.co/docs/trl/main/reducing_memory_usage?truncation=SFT
+  # Packing: Combines multiple short examples into sequences up to max_length.
+  # Reduces wasted padding and improves GPU utilization. Use when examples
+  # have variable lengths or are generally shorter than max_length.
+  #
+  # Padding-free: Eliminates padding tokens during batch processing.
+  # Reduces memory usage and unnecessary computation. Requires compatible
+  # attention implementations (e.g. FlashAttention 2).
+  #
+  # Note: TRL's BFD/BFD-split packing strategies automatically enable
+  # padding-free processing.
+  max_length: 1024
+  packing: True
+  packing_strategy: "bfd_split"
+  padding_free: False

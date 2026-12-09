@@ -1,0 +1,33 @@
+# model: "out/gemma-3-270m-it-pruned"
+# model: "out/gemma-3-270m-it-pruned-distill_03"
+# model: "Qwen/Qwen3.5-2B"
+model: "out/manaca-1b-base-pruned"
+# model: "google/gemma-3-270m-it"
+
+local_save:
+  enabled: False
+  name: "manaca-1b-base-pruned"     # Name, not path. Will go in ./out
+  overwrite: False
+
+wandb:
+  # For previous run just specify entity, project and id
+  # Be sure to use the same model of that run
+  enable_wandb: False
+  from_previous_run: True
+  previous_run_id: "fxu9wfvh"
+  entity: "blr-ophon-"
+  project: "Post-pruning distillation"
+  group: "gemma3-270m-it-Experiment-001"
+  name: "pruning"
+  notes: ""
+
+prune:
+  depth_prune: True
+  width_prune: True
+  depth_prune_ratio: 0.3
+  removed_layers_ids: null      # Specify for exact layer removal
+  protected_edge_layers: 1
+  max_removed_seq_length: 3
+  width_prune_ratio: 0.2
+  batch_size: 1
+  max_length: 2048

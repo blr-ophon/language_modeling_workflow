@@ -1,0 +1,64 @@
+model:
+  tokenizer: "meta-llama/Llama-3.2-1B"
+  architecture: "llama"
+  hidden_size: 768
+  intermediate_size: 2048
+  num_hidden_layers: 12
+  num_attention_heads: 12
+  num_key_value_heads: 4
+  max_position_embeddings: 2048
+  rms_norm_eps: "1e-5"
+  rope_theta: 500_000.0
+
+local_save:
+  enabled: True
+  name: "llama_test"     # Name, not path. Will go in ./out
+  overwrite: False
+
+wandb:
+  # For previous run just specify entity, project and id
+  # Be sure to use the same model of that run
+  enable_wandb: False
+  from_previous_run: False
+  previous_run_id: ""
+  entity: "blr-ophon-"
+  project: "Post-pruning distillation"
+  group: "gemma3-270m-it-Experiment-001"
+  name: "pretrain"
+  notes: ""
+
+# FIXME: main.py logs cfg["pretrain"] when wandb is enabled, whereas llm_swissknife/pre_training.py reads cfg["pre_train"]
+pre_train:
+  last_checkpoint: null
+
+  # Hyperparameters
+
+  epochs: 3
+  train_batch_size: 1
+  eval_batch_size: 1
+  gradient_accumulation_steps: 4
+
+  learning_rate: "2e-5"
+  optimizer: "adamw_bnb_8bit"
+  weight_decay: 0.001
+  warmup_ratio: 0.03
+
+  max_length: 2048
+  packing: False
+  packing_strategy: "bfd_split"
+  padding_free: False
+
+  # Options
+
+  empty_cache_steps: 4            # Memory optimization. Decreases speed by 10% (4 steps)
+  gradient_checkpointing:         # Memory optimization with speed trade-off.
+    enabled: False
+    offload: True                 # Activation offloading. Will store segment activations
+                                  # in CPU and bring to GPU when needed in backprop
+    every_n_layers: 3             # Segment size. Smaller means more activations stored. Experiment with 2-6.
+
+  eval_strategy: "epoch"
+  eval_steps: 10
+  save_steps: 40
+  save_total_limit: 2
+  logging_steps: 5

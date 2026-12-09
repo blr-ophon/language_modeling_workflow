@@ -24,8 +24,6 @@ from llm_swissknife.pruning.profile import prune_profile
 # TODO: Command push model, benchmarks and logs to hub.
 # TODO: Allow teacher model to be in CPU (llama.cpp)
 # TODO: Change width to mlp prune and depth to layer prune
-# TODO: Turn this workflow into a module so that you can 
-#       easily run it on notebooks if needed
 # TODO: Meticulously document everything, putting paper reference
 #       when needed.
 # TODO: assert datasets are in the desired format in pruning
@@ -34,7 +32,6 @@ from llm_swissknife.pruning.profile import prune_profile
 # TODO: Docstrings with args and returned values
 # TODO: A personal guide compiling tips and knowledge from different
 #       papers and books.
-# TODO: Samples of generated text as artifacts for a quick inspection
 # TODO: Log datasets individually. If you are doing a test suite and it crashes,
 #       you can come back from the ones that failed or discard them.
 # TODO: Verify if throughput calculation looks like the one used on ShortenedLlama

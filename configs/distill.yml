@@ -1,0 +1,83 @@
+# model: "out/gemma-3-270m-it-pruned"
+# model: "out/gemma-3-270m-it-pruned-distill_03"
+# model: "Qwen/Qwen3.5-2B"
+model: "out/manaca-1b-base-pruned"
+# model: "google/gemma-3-270m-it"
+peft_adapter: null
+
+local_save:
+  enabled: False
+  name: "manaca-1b-base-pruned-distill"     # Name, not path. Will go in ./out
+  overwrite: False
+
+wandb:
+  # For previous run just specify entity, project and id
+  # Be sure to use the same model of that run
+  enable_wandb: False
+  from_previous_run: True
+  previous_run_id: "fxu9wfvh"
+  entity: "blr-ophon-"
+  project: "Post-pruning distillation"
+  group: "gemma3-270m-it-Experiment-001"
+  name: "distillation"
+  notes: ""
+
+distillation:
+  last_checkpoint: null
+  teacher_model: "AIInstituteLNCC/manaca-1b-base"
+  # FIXME: temperature and kl_chunk exist in config.yml but are not read in llm_swissknife/distill/pipeline.py
+  mapping_strategy: "uniform"        # "uniform" for moderate (<50%) pruning. "last" for aggressive pruning
+
+  # loss = alpha*loss_task + beta*loss_logits + gamma*loss_hidden
+  loss_alpha: 0.4
+  loss_beta: 0.4
+  loss_gamma: 0.2
+  use_fdd: True
+
+  peft:
+    enabled: True
+    load_in_4bit: True
+    # Ignored if loading a ready adapter:
+    lora_rank: 8
+    lora_alpha: 8
+    target_modules:
+      - q_proj
+      - k_proj
+      - v_proj
+      - o_proj
+      - gate_proj
+      - up_proj
+      - down_proj
+
+  use_unsloth: False
+  # liger_kernels: False          # TODO
+  # chat_template: "qwen-3"       # TODO
+
+  epochs: 3
+  train_batch_size: 2
+  eval_batch_size: 1
+  eval_strategy: "epoch"
+  eval_steps: 10
+  gradient_accumulation_steps: 4
+
+  learning_rate: "1e-4"
+  optimizer: "adamw_bnb_8bit"
+  weight_decay: 0.001
+  warmup_ratio: 0.03
+
+  is_bf16: True
+  empty_cache_steps: 4            # Memory optimization. Decreases speed by 10% (4 steps)
+  gradient_checkpointing:         # Memory optimization with speed trade-off.
+    enabled: False
+    offload: False                # Activation offloading. Will store segment activations
+                                  # in CPU and bring to GPU when needed in backprop
+    every_n_layers: 3             # Segment size. Smaller means more activations stored. Experiment with 2-6.
+
+  save_steps: 40
+  save_total_limit: 2
+  logging_steps: 5
+
+  max_length: 1024
+  packing: False                  # TODO: Check problems related to fused kl loss
+  packing_strategy: "bfd_split"
+  padding_free: False
