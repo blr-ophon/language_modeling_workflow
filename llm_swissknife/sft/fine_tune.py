@@ -1,11 +1,11 @@
-import os
-import yaml
+import gc
 import torch
 from trl import SFTConfig, SFTTrainer
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from peft import PeftConfig
-from utils import profile_sequence_lengths, log_seq_length_histogram
-from peft_utils import load_peft_model
+from llm_swissknife.data.profiling import profile_sequence_lengths, log_seq_length_histogram
+from llm_swissknife.peft_utils import load_peft_model
+from llm_swissknife.text_generation import run_generation_tests
 
 
 # TODO: Currently supports only language modeling.
@@ -198,3 +198,20 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
                 "local_name": output_path
             }
             wandb_run.config.update({"local_info": model_info})
+
+    del trainer
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    run_generation_tests(
+        model=model,
+        tokenizer=tokenizer,
+        device=device,
+        eval_dataset=eval_dataset,
+        num_samples=10,
+        max_length=128,
+        output_path=output_path,
+        wandb_run=wandb_run,
+        use_unsloth=use_unsloth,
+    )

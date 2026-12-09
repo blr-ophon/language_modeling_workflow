@@ -4,7 +4,6 @@ import gc
 import pandas as pd
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from peft import PeftConfig, PeftModel
-from datasets import load_from_disk
 from vllm import SamplingParams
 from lm_eval.models.huggingface import HFLM
 from lm_eval.models.vllm_causallms import VLLM
@@ -13,7 +12,6 @@ import lm_eval
 from tabulate import tabulate
 from numbers import Real
 import wandb
-from utils import save_benchmark_csv
 from pathlib import Path
 import yaml
 
@@ -300,3 +298,12 @@ def _unload_vllm_model(vllm_engine):
     del vllm_engine
     gc.collect()
     torch.cuda.empty_cache()
+
+
+def save_benchmark_csv(benchmark_data, output_dir):
+    filepath = output_dir / "benchmark_results.csv"
+    benchmark_data.to_csv(filepath, index=False)
+
+    print(f"\nBenchmark results saved to: {filepath}")
+
+    return filepath

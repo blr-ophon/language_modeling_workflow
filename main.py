@@ -4,22 +4,21 @@ from datasets import concatenate_datasets
 import wandb
 import argparse
 import yaml
-from pathlib import Path
-from evaluate import full_evaluate, build_custom_ppl_task, load_custom_ppl_task
-from utils import create_output_folder
+from llm_swissknife.evaluate import full_evaluate, build_custom_ppl_task
+from llm_swissknife.utils import create_output_folder
 from my_data import (
-    load_winogrande_depth_pruning, load_xwinograd_pt_depth_pruning,
-    load_lambada_depth_pruning, load_wikitext_pruning, load_cosmopedia_distill,
-    load_gigaverbo_v2_synth, load_wikipedia_pt,
-    load_tiny_stories, load_cosmopedia_v2
-    )
+    load_cosmopedia_distill,
+    load_gigaverbo_v2_synth,
+    load_wikipedia_pt,
+    load_tiny_stories,
+)
 
 # TODO: each one of those a class inside a module
-from pruning_pipeline import prune_model
-from distill_pipeline import distill_model
-from fine_tune import fine_tune
-from pre_training import pre_train
-from prune_profile import prune_profile
+from llm_swissknife.pruning.pipeline import prune_model
+from llm_swissknife.distill.pipeline import distill_model
+from llm_swissknife.sft.fine_tune import fine_tune
+from llm_swissknife.pre_training import pre_train
+from llm_swissknife.pruning.profile import prune_profile
 
 
 # TODO: Command push model, benchmarks and logs to hub.

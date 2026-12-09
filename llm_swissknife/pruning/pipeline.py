@@ -1,10 +1,11 @@
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from utils import(
+from llm_swissknife.utils import (
     get_num_parameters, save_output,
     get_model_info, print_model_info
 )
-from depth_pruning import depth_prune
-from width_pruning import width_prune
+from llm_swissknife.pruning.depth import depth_prune
+from llm_swissknife.pruning.width import width_prune
+from llm_swissknife.text_generation import run_generation_tests
 
 
 #  TODO: add pruned layer list to prune_config
@@ -33,7 +34,7 @@ def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
         pruned_model = depth_prune(
             model, tokenizer, device, ds,
             prune_ratio=prune_cfg["depth_prune_ratio"],
-            protected_layers=prune_cfg["protected_edge_layers"],
+            protected_edge_layers=prune_cfg["protected_edge_layers"],
             max_removed_seq_length=prune_cfg["max_removed_seq_length"],
             batch_size=prune_cfg["batch_size"],
             max_length=prune_cfg["max_length"],
@@ -87,3 +88,15 @@ def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
             })
             model_info["local_name"] = output_path
             wandb_run.config.update({"local_info": model_info})
+
+    run_generation_tests(
+        model=pruned_model,
+        tokenizer=tokenizer,
+        device=device,
+        eval_dataset=None,
+        max_length=128,
+        output_path=output_path,
+        wandb_run=wandb_run,
+        use_unsloth=False,
+        stage="after_pruning",
+    )

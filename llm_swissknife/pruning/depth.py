@@ -1,11 +1,9 @@
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader
 import numpy as np
 from tqdm import tqdm
 import copy
-from transformers import DataCollatorWithPadding
-from utils import print_sorted_importance
+from llm_swissknife.pruning.common import build_pruning_dataloader
 
 # TODO: Put inside class DepthPruner and pass a config to it.
 # TODO: CRITICAL: Do not calculate similarities with padding tokens
@@ -29,30 +27,14 @@ def depth_prune(model, tokenizer, device, dataset,
 
 
     if removed_layers_ids is None:
-        def tokenize_example(example):
-            return tokenizer(
-                example["text"],
-                truncation=True,
-                max_length=max_length,
-            )
-
-        dataset = dataset.map(
-            tokenize_example,
-            remove_columns=dataset.column_names,
-        )
-        collator = DataCollatorWithPadding(tokenizer=tokenizer)
-
-        dataloader = DataLoader(
-            dataset,
-            batch_size=batch_size,
-            shuffle=True,
-            collate_fn=collator,
+        dataloader = build_pruning_dataloader(
+            dataset, tokenizer, batch_size=batch_size, max_length=max_length, shuffle=True
         )
 
         importance = calculate_layer_BI_importance(
             model, dataloader, device
         )
-        print_sorted_importance(importance)
+        _print_sorted_importance(importance)
     
         removed_layers_ids = select_layers_depth_pruning(
             model, importance, prune_ratio, protected_edge_layers, max_removed_seq_length
@@ -83,6 +65,12 @@ def remove_layers(model, layers_to_remove):
         layer for i, layer in enumerate(layers)
         if i not in remove_set
     )
+
+    for new_idx, layer in enumerate(model.model.layers):
+        if hasattr(layer, "layer_idx"):
+            layer.layer_idx = new_idx
+        if hasattr(layer, "self_attn") and hasattr(layer.self_attn, "layer_idx"):
+            layer.self_attn.layer_idx = new_idx
 
     return model
 
@@ -289,3 +277,14 @@ def _setup_layer_hooks_for_similarities(model):
         )
 
     return hooks, layer_similarities, num_layers
+
+
+def _print_sorted_importance(importance_scores):
+    sorted_importance = sorted(
+        importance_scores.items(),
+        key=lambda item: item[1],
+        reverse=True
+    )
+
+    for layer_idx, score in sorted_importance:
+        print(f"Layer {layer_idx}: {score:.6f}")

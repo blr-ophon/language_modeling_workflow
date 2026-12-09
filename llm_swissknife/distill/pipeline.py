@@ -1,9 +1,11 @@
+import gc
+import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from utils import profile_sequence_lengths, log_seq_length_histogram
-from distill_trainer import DistillConfig, DistillTrainer
-from peft_utils import load_peft_model
+from llm_swissknife.data.profiling import profile_sequence_lengths, log_seq_length_histogram
+from llm_swissknife.distill.trainer import DistillConfig, DistillTrainer
+from llm_swissknife.peft_utils import load_peft_model
+from llm_swissknife.text_generation import run_generation_tests
 from peft import PeftConfig
-import wandb
 
 
 def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, output_path=None, wandb_run=None):
@@ -223,3 +225,20 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
                 "local_name": output_path
             }
             wandb_run.config.update({"local_info": model_info})
+
+    del trainer, teacher_model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    run_generation_tests(
+        model=model,
+        tokenizer=tokenizer,
+        device=device,
+        eval_dataset=eval_dataset,
+        num_samples=10,
+        max_length=128,
+        output_path=output_path,
+        wandb_run=wandb_run,
+        use_unsloth=use_unsloth,
+    )

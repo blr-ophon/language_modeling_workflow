@@ -1,9 +1,8 @@
 import torch
-from torch.utils.data import DataLoader
 import torch.nn as nn
 import copy
 from tqdm import tqdm
-from transformers import DataCollatorWithPadding
+from llm_swissknife.pruning.common import build_pruning_dataloader
 
 
 # NOTE: Using the model.model() approach might have differences between models
@@ -28,23 +27,8 @@ def width_prune(model, tokenizer, device, dataset, prune_ratio, batch_size,
         # NOTE: This will keep the new model in the same device as original
         model = copy.deepcopy(model)
 
-    def tokenize_example(example):
-        return tokenizer(
-            example["text"],
-            truncation=True,
-            max_length=max_length,
-        )
-    dataset = dataset.map(
-        tokenize_example,
-        remove_columns=dataset.column_names,
-    )
-    collator = DataCollatorWithPadding(tokenizer=tokenizer)
-
-    dataloader = DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=True,
-        collate_fn=collator,
+    dataloader = build_pruning_dataloader(
+        dataset, tokenizer, batch_size=batch_size, max_length=max_length, shuffle=True
     )
 
     has_gate_activation = False

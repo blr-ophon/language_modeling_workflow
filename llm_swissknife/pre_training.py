@@ -1,5 +1,7 @@
+import gc
 import torch
-from utils import profile_sequence_lengths, log_seq_length_histogram
+from llm_swissknife.data.profiling import profile_sequence_lengths, log_seq_length_histogram
+from llm_swissknife.text_generation import run_generation_tests
 from transformers import (
     LlamaConfig, AutoTokenizer, LlamaForCausalLM,
     DataCollatorForLanguageModeling, TrainingArguments, Trainer
@@ -65,6 +67,7 @@ def pre_train(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
         batched=True,
         remove_columns=["text"],
     )
+    raw_eval_dataset = eval_dataset
     eval_dataset = eval_dataset.map(
         tokenize_function,
         batched=True,
@@ -188,6 +191,23 @@ def pre_train(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
     )
 
     trainer.train(resume_from_checkpoint=last_checkpoint)
+
+    del trainer
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    run_generation_tests(
+        model=model,
+        tokenizer=tokenizer,
+        device=device,
+        eval_dataset=raw_eval_dataset,
+        num_samples=10,
+        max_length=128,
+        output_path=output_path,
+        wandb_run=wandb_run,
+        use_unsloth=False,
+    )
 
 
 if __name__ == """__main__""":
