@@ -26,6 +26,8 @@ sft:
     # Ignored if loading a ready adapter:
     lora_rank: 8
     lora_alpha: 8
+    use_rslora: False             # Scales LoRA by alpha/sqrt(r) instead of alpha/r.
+                                  # Helpful at high ranks (r>=32), lower alpha or LR if enabled
     target_modules:
       - q_proj
       - k_proj
@@ -36,6 +38,7 @@ sft:
       - down_proj
   liger_kernels: False
   use_unsloth: True
+  unsloth_gradient_checkpointing: True  # Overrides gradient_checkpointing below when use_unsloth is True (ignored if False)
   # FIXME: chat_template exists in config.yml but is not read in llm_swissknife/sft/fine_tune.py
 
   epochs: 1

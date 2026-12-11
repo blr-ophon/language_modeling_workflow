@@ -48,6 +48,7 @@ COMPLETION_TEST_PROMPTS = [
 
 
 def generate_text(model, tokenizer, device, prompt, max_new_tokens, num_beams=1):
+    tokenizer = getattr(tokenizer, "tokenizer", tokenizer)
     inputs = tokenizer(prompt, return_tensors="pt").to(device)
     pad_token_id = (
         tokenizer.pad_token_id
@@ -70,6 +71,7 @@ def generate_text(model, tokenizer, device, prompt, max_new_tokens, num_beams=1)
 
 def text_completion_test(model, tokenizer, device, max_length=128):
     """Generate 10 diverse text completion samples across different domains."""
+    tokenizer = getattr(tokenizer, "tokenizer", tokenizer)
     model.eval()
     samples = []
 
@@ -94,6 +96,7 @@ def text_completion_test(model, tokenizer, device, max_length=128):
 
 def text_completion_from_ds(model, tokenizer, device, ds, num_samples, max_length=128):
     """Generate text completions or QA answers from a dataset with a 'prompt' or 'text' column."""
+    tokenizer = getattr(tokenizer, "tokenizer", tokenizer)
     column_names = getattr(ds, "column_names", None)
     if column_names is None and len(ds) > 0 and isinstance(ds[0], dict):
         column_names = list(ds[0].keys())

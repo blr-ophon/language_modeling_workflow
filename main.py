@@ -217,7 +217,12 @@ def main():
         build_custom_ppl_task(train_ds, "cosmopedia_ppl_custom")
 
     elif args.command == "sft":
-        train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(8, eval_ds_ratio=0.1)
+        # train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(8, eval_ds_ratio=0.1)
+        train_ds_1, eval_ds_1, ds_config_1 = load_gigaverbo_v2_synth(50000, eval_ds_ratio=0.1)
+        train_ds_2, eval_ds_2, ds_config_2 = load_wikipedia_pt(10000, eval_ds_ratio=0.1)
+        train_ds = concatenate_datasets([train_ds_1, train_ds_2])
+        eval_ds = concatenate_datasets([eval_ds_1, eval_ds_2])
+
         if wandb_run:
             wandb_run.config.update({
                 # Separate field to not conflict with SFTTrainer auto-saved parameters
@@ -225,7 +230,7 @@ def main():
                 "user_dataset_config": {
                     "datasets": {
                         "1": ds_config_1,
-                        # "ds_config2": ds_config2,
+                        "2": ds_config_2,
                     }
                 }
             })

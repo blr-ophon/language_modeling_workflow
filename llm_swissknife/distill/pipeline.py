@@ -63,6 +63,9 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
     logging_steps = distill_cfg["logging_steps"]
 
     use_unsloth = distill_cfg["use_unsloth"]
+    unsloth_gradient_checkpointing = distill_cfg.get("unsloth_gradient_checkpointing", True)
+    effective_grad_ckpt = unsloth_gradient_checkpointing if use_unsloth else gradient_checkpointing["enabled"]
+    effective_grad_ckpt_kwargs = {} if use_unsloth else gradient_checkpointing_kwargs
 
     # Load model
     peft_cfg = distill_cfg["peft"]
@@ -94,6 +97,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
             peft_config=peft_cfg,
             is_trainable=True,
             use_unsloth=use_unsloth,
+            use_unsloth_gradient_checkpointing=unsloth_gradient_checkpointing,
         )
 
     else:
@@ -106,7 +110,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
 
         tokenizer = AutoTokenizer.from_pretrained(model_path)
 
-    if gradient_checkpointing["enabled"]:
+    if effective_grad_ckpt:
         # Disable KV cache
         model.config.use_cache = False
 
@@ -185,8 +189,8 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
         per_device_eval_batch_size=eval_batch_size,
         gradient_accumulation_steps=gradient_accumulation_steps,
 
-        gradient_checkpointing=gradient_checkpointing["enabled"],
-        gradient_checkpointing_kwargs=gradient_checkpointing_kwargs,
+        gradient_checkpointing=effective_grad_ckpt,
+        gradient_checkpointing_kwargs=effective_grad_ckpt_kwargs,
 
         # Truncation and packing
         max_length=max_length,

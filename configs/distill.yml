@@ -37,6 +37,8 @@ distillation:
     # Ignored if loading a ready adapter:
     lora_rank: 8
     lora_alpha: 8
+    use_rslora: False             # Scales LoRA by alpha/sqrt(r) instead of alpha/r.
+                                  # Helpful at high ranks (r>=32), lower alpha or LR if enabled
     target_modules:
       - q_proj
       - k_proj
@@ -47,6 +49,7 @@ distillation:
       - down_proj
 
   use_unsloth: False
+  unsloth_gradient_checkpointing: True  # Overrides gradient_checkpointing below when use_unsloth is True (ignored if False)
   # liger_kernels: False          # TODO
   # chat_template: "qwen-3"       # TODO
 

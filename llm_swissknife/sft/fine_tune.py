@@ -63,6 +63,9 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
 
     liger_kernels = fine_tune_cfg["liger_kernels"]
     use_unsloth = fine_tune_cfg["use_unsloth"]
+    unsloth_gradient_checkpointing = fine_tune_cfg.get("unsloth_gradient_checkpointing", True)
+    effective_grad_ckpt = unsloth_gradient_checkpointing if use_unsloth else gradient_checkpointing["enabled"]
+    effective_grad_ckpt_kwargs = {} if use_unsloth else gradient_checkpointing_kwargs
 
     # Load model
     # TODO: Dtype and quantization handling
@@ -95,6 +98,7 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
             peft_config=peft_cfg,
             is_trainable=True,
             use_unsloth=use_unsloth,
+            use_unsloth_gradient_checkpointing=unsloth_gradient_checkpointing,
         )
 
     else:
@@ -107,7 +111,7 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
 
         tokenizer = AutoTokenizer.from_pretrained(model_path)
 
-    if gradient_checkpointing:
+    if effective_grad_ckpt:
         # Disable KV cache
         model.config.use_cache = False
 
@@ -140,6 +144,7 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
         dataloader_pin_memory=True,
         dataloader_num_workers=4,
         remove_unused_columns=True,
+        group_by_length=True,
 
         # Evaluation, saving and logging
         # Batch size of 16 and this dataset gives around 75 steps total
@@ -157,8 +162,8 @@ def fine_tune(cfg, device, train_dataset, eval_dataset, output_path=None, wandb_
         per_device_eval_batch_size=eval_batch_size,
         gradient_accumulation_steps=gradient_accumulation_steps,
 
-        gradient_checkpointing=gradient_checkpointing["enabled"],
-        gradient_checkpointing_kwargs=gradient_checkpointing_kwargs,
+        gradient_checkpointing=effective_grad_ckpt,
+        gradient_checkpointing_kwargs=effective_grad_ckpt_kwargs,
 
         # Truncation and packing
         max_length=max_length,

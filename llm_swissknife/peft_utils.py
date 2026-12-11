@@ -16,6 +16,7 @@ def load_peft_model(
     peft_config=None,
     is_trainable=False,
     use_unsloth=False,
+    use_unsloth_gradient_checkpointing=True,
 ):
     """
     Load an existing PEFT adapter or create a new one.
@@ -31,6 +32,8 @@ def load_peft_model(
             dtype=None,
             load_in_4bit=load_in_4bit,
         )
+        # Multimodal models (e.g. Qwen3.5) return a Processor; unwrap the text tokenizer
+        tokenizer = getattr(tokenizer, "tokenizer", tokenizer)
 
         if adapter_path:
             model.load_adapter(
@@ -49,7 +52,8 @@ def load_peft_model(
                 lora_alpha=peft_config["lora_alpha"],
                 lora_dropout=0,
                 bias="none",
-                use_gradient_checkpointing="unsloth",
+                use_gradient_checkpointing="unsloth" if use_unsloth_gradient_checkpointing else False,
+                use_rslora=peft_config.get("use_rslora", False),
             )
 
         else:
@@ -99,6 +103,7 @@ def load_peft_model(
                 lora_dropout=0.0,
                 bias="none",
                 task_type="CAUSAL_LM",
+                use_rslora=peft_config.get("use_rslora", False),
             )
 
             model = get_peft_model(model, lora_cfg)

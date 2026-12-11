@@ -20,6 +20,8 @@ def profile_sequence_lengths(
       - Plain-text datasets with a 'text' column
     """
 
+    tokenizer = getattr(tokenizer, "tokenizer", tokenizer)
+
     def get_length(example):
         if messages_column in example and example[messages_column] is not None:
             tokens = tokenizer.apply_chat_template(
