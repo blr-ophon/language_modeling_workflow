@@ -10,6 +10,7 @@ import pandas as pd
 import torch
 import wandb
 from lm_eval.models.huggingface import HFLM
+from lm_eval.tasks import TaskManager
 from matplotlib.ticker import MaxNLocator
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -30,6 +31,7 @@ class PruneProfiler:
         self.output_path = Path(output_path) if output_path is not None else None
         self.wandb_run = wandb_run
         self.benchmark_tasks = self.profile_cfg["benchmark_tasks"]
+        self.task_manager = TaskManager(include_path="tasks") if Path("tasks").exists() else None
 
         self.cpu_model = AutoModelForCausalLM.from_pretrained(
             self.model_path,
@@ -253,6 +255,7 @@ class PruneProfiler:
             model=eval_model,
             tasks=self.benchmark_tasks,
             num_fewshot=0,
+            task_manager=self.task_manager,
         )
 
     def _clone_model_to_device(self):

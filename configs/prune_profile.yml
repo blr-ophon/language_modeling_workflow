@@ -1,5 +1,3 @@
-# model: "google/gemma-3-270m-it"
-# model: "AIInstituteLNCC/manaca-1b-base"
 model: "Maykeye/TinyLLama-v0"
 
 local_save:
@@ -11,13 +9,13 @@ local_save:
 wandb:
   # For previous run just specify entity, project and id
   # Be sure to use the same model of that run
-  enable_wandb: True
+  enable_wandb: False
   from_previous_run: False
   previous_run_id: ""
-  entity: "blr-ophon-"
-  project: "workflow_tests"
-  group: "profiling_test"
-  name: "profiling_2"
+  entity: ""
+  project: ""
+  group: ""
+  name: ""
   notes: ""
 
 prune_profile:

@@ -1,24 +1,7 @@
-import unsloth
-import torch
-from datasets import concatenate_datasets
-import wandb
 import argparse
+from pathlib import Path
+import shutil
 import yaml
-from llm_swissknife.evaluate import full_evaluate, build_custom_ppl_task
-from llm_swissknife.utils import create_output_folder
-from my_data import (
-    load_cosmopedia_distill,
-    load_gigaverbo_v2_synth,
-    load_wikipedia_pt,
-    load_tiny_stories,
-)
-
-# TODO: each one of those a class inside a module
-from llm_swissknife.pruning.pipeline import prune_model
-from llm_swissknife.distill.pipeline import distill_model
-from llm_swissknife.sft.fine_tune import fine_tune
-from llm_swissknife.pre_training import pre_train
-from llm_swissknife.pruning.profile import prune_profile
 
 
 # TODO: Command push model, benchmarks and logs to hub.
@@ -36,9 +19,34 @@ from llm_swissknife.pruning.profile import prune_profile
 #       you can come back from the ones that failed or discard them.
 # TODO: Verify if throughput calculation looks like the one used on ShortenedLlama
 # TODO: Modularize config.yml into multiple config files in configs
+# TODO: Load big models (8B >>) with quantization for pruning 
+
+
+def create_new_project(project_name, src_dir="configs", dest_root="local_configs"):
+    src_path = Path(src_dir)
+    dest_path = Path(dest_root) / project_name
+
+    if not src_path.exists():
+        raise FileNotFoundError(f"Source config directory not found: {src_path}")
+    if dest_path.exists():
+        raise FileExistsError(f"Project directory already exists: {dest_path}")
+
+    config_files = sorted(
+        p for p in src_path.iterdir()
+        if p.is_file() and p.suffix in {".yml", ".yaml"}
+    )
+    dest_path.mkdir(parents=True, exist_ok=False)
+    for cfg_file in config_files:
+        shutil.copy2(cfg_file, dest_path / cfg_file.name)
+
+    print(f"Created project '{project_name}' at {dest_path} with {len(config_files)} config files:")
+    for cfg_file in config_files:
+        print(f"  - {dest_path / cfg_file.name}")
 
 
 def get_device():
+    import torch
+
     device = "cpu"
     if torch.accelerator.is_available():
         device = torch.accelerator.current_accelerator()
@@ -66,8 +74,39 @@ def main():
     subparsers.add_parser("build_ppl_task")
     subparsers.add_parser("sft")
     subparsers.add_parser("prune_profile")
+    new_project_parser = subparsers.add_parser(
+        "new_project",
+        help="Copy template configs from configs/ to local_configs/<name>",
+    )
+    new_project_parser.add_argument(
+        "--name",
+        type=str,
+        required=True,
+        help="Project name (creates local_configs/<name>)",
+    )
 
     args = parser.parse_args()
+
+    if args.command == "new_project":
+        create_new_project(args.name)
+        return
+
+    import unsloth  # noqa: F401
+    from datasets import concatenate_datasets
+    import wandb
+    from llm_swissknife.evaluate import full_evaluate, build_custom_ppl_task
+    from llm_swissknife.utils import create_output_folder
+    from llm_swissknife.pruning.pipeline import prune_model
+    from llm_swissknife.distill.pipeline import distill_model
+    from llm_swissknife.sft.fine_tune import fine_tune
+    from llm_swissknife.pre_training import pre_train
+    from llm_swissknife.pruning.profile import prune_profile
+    from my_data import (
+        load_cosmopedia_distill,
+        load_gigaverbo_v2_synth,
+        load_wikipedia_pt,
+        load_tiny_stories,
+    )
 
     # Open config file
 
@@ -132,8 +171,8 @@ def main():
         full_evaluate(cfg, device, output_path, wandb_run=wandb_run)
 
     elif args.command == "prune":
-        ds1, _, ds1_info = load_gigaverbo_v2_synth(1000)
-        ds2, _, ds2_info = load_wikipedia_pt(1000)
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(250)
+        ds2, _, ds2_info = load_wikipedia_pt(250)
         ds = concatenate_datasets([ds1, ds2])
 
         prune_cfg = cfg["prune"]
@@ -152,9 +191,10 @@ def main():
         prune_model(cfg, device, ds, output_path, wandb_run)
 
     elif args.command == "distill":
-        train_ds_1, eval_ds_1, ds_config_1 = load_gigaverbo_v2_synth(70, eval_ds_ratio=0.1)
         # train_ds, eval_ds, ds_config_1 = load_cosmopedia_distill(400, eval_ds_ratio=0.1)
-        train_ds_2, eval_ds_2, ds_config_2 = load_wikipedia_pt(70, eval_ds_ratio=0.1)
+
+        train_ds_1, eval_ds_1, ds_config_1 = load_gigaverbo_v2_synth(30000, eval_ds_ratio=0.1)
+        train_ds_2, eval_ds_2, ds_config_2 = load_wikipedia_pt(10000, eval_ds_ratio=0.1)
         train_ds = concatenate_datasets([train_ds_1, train_ds_2])
         eval_ds = concatenate_datasets([eval_ds_1, eval_ds_2])
 
@@ -209,18 +249,19 @@ def main():
         pre_train(cfg, device, train_ds, eval_ds, output_path, wandb_run)
 
     elif args.command == "prune_profile":
-        ds1, _, ds1_info = load_gigaverbo_v2_synth(30)
-        ds2, _, ds2_info = load_wikipedia_pt(20)
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(250)
+        ds2, _, ds2_info = load_wikipedia_pt(250)
         ds = concatenate_datasets([ds1, ds2])
-        wandb_run.config.update({
-            "prune_profile_config": cfg["prune_profile"],
-            "prune_profile_datasets": {
-                "datasets": {
-                    "1": ds1_info,
-                    "2": ds2_info,
+        if wandb_run:
+            wandb_run.config.update({
+                "prune_profile_config": cfg["prune_profile"],
+                "prune_profile_datasets": {
+                    "datasets": {
+                        "1": ds1_info,
+                        "2": ds2_info,
+                    }
                 }
-            }
-        })
+            })
         prune_profile(cfg, device, ds, output_path, wandb_run)
 
 

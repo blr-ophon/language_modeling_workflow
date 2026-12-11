@@ -19,6 +19,8 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
     loss_beta = distill_cfg["loss_beta"]
     loss_gamma = distill_cfg["loss_gamma"]
     use_fdd = distill_cfg["use_fdd"]
+    temperature = distill_cfg["temperature"]
+    kl_chunk = distill_cfg["kl_chunk"]
 
     if output_path:
         save_strategy = "steps"
@@ -148,6 +150,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
         loss_beta=loss_beta,
         loss_gamma=loss_gamma,
         use_fdd=use_fdd,
+        temperature=temperature,
 
         bf16=is_bf16,
         fp16=(not is_bf16),
@@ -209,6 +212,7 @@ def distill_model(cfg, device, teacher_device, train_dataset, eval_dataset, outp
 
         train_dataset=train_dataset,
         eval_dataset=eval_dataset,
+        kl_chunk=kl_chunk,
     )
 
     trainer.train(resume_from_checkpoint=last_checkpoint)

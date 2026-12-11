@@ -39,13 +39,7 @@ def full_evaluate(cfg, device, output_path=None, wandb_run=None):
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    # Load custom tasks
-    benchmark_tasks = [
-        str(Path("tasks") / task / f"{task}.yaml")
-        if (Path("tasks") / task / f"{task}.yaml").exists()
-        else task
-        for task in benchmark_tasks
-    ]
+    task_manager = TaskManager(include_path="tasks") if Path("tasks").exists() else None
 
     if use_vllm:
         gpu_memory_utilization = benchmark_cfg["vllm_gpu_memory_utilization"]
@@ -53,14 +47,16 @@ def full_evaluate(cfg, device, output_path=None, wandb_run=None):
         vllm_engine, lm_eval_results = run_benchmarks_vllm(
             model_path, tokenizer, benchmark_tasks,
             adapter_path,
-            gpu_memory_utilization=gpu_memory_utilization
+            gpu_memory_utilization=gpu_memory_utilization,
+            task_manager=task_manager,
         )
         model = vllm_engine.model
 
     else:
         model, lm_eval_results = run_benchmarks(
             model_path, tokenizer, benchmark_tasks,
-            adapter_path
+            adapter_path,
+            task_manager=task_manager,
         )
 
     speed_results = None
@@ -139,7 +135,8 @@ def measure_inference_time(model, tokenizer, device, use_vllm=False, max_new_tok
 
 
 def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks, adapter_path=None,
-                        batch_size="auto", max_model_len=2048, gpu_memory_utilization=0.8):
+                        batch_size="auto", max_model_len=2048, gpu_memory_utilization=0.8,
+                        task_manager=None):
 
     max_lora_rank = 16          # Dummy value
     if adapter_path is not None:
@@ -157,13 +154,16 @@ def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks, adapter_path=Non
         max_model_len=max_model_len,
     )
     lm_eval_results = lm_eval.simple_evaluate(
-        model=model_vllm, tasks=benchmark_tasks, batch_size=batch_size,
+        model=model_vllm,
+        tasks=benchmark_tasks,
+        batch_size=batch_size,
+        task_manager=task_manager,
     )
     return model_vllm, lm_eval_results
 
 
 def run_benchmarks(model_path, tokenizer, benchmark_tasks, adapter_path=None,
-                   batch_size="auto", max_batch_size=4):
+                   batch_size="auto", max_batch_size=4, task_manager=None):
     model = AutoModelForCausalLM.from_pretrained(
         model_path,
         dtype=torch.bfloat16,      # without this a bf16 checkpoint loads as fp32: 2x memory
@@ -179,7 +179,12 @@ def run_benchmarks(model_path, tokenizer, benchmark_tasks, adapter_path=None,
         batch_size=batch_size,
         max_batch_size=max_batch_size,
     )
-    lm_eval_results = lm_eval.simple_evaluate(model=eval_model, tasks=benchmark_tasks, num_fewshot=0)
+    lm_eval_results = lm_eval.simple_evaluate(
+        model=eval_model,
+        tasks=benchmark_tasks,
+        num_fewshot=0,
+        task_manager=task_manager,
+    )
     return model, lm_eval_results
 
 
@@ -191,14 +196,19 @@ def output_results(lm_eval_results, speed_results,
     metric_names = []
 
     for task, metrics in lm_eval_results["results"].items():
-        score_metrics = {
-            key: value
-            for key, value in metrics.items()
-            if isinstance(value, Real)
-            and not key.startswith("alias")
-            and not key.endswith("_stderr")
-            and not key.endswith("_stderr,none")
-        }
+        score_metrics = {}
+        for key, value in metrics.items():
+            if isinstance(value, bool) or not isinstance(value, Real):
+                continue
+            if (
+                key.startswith("alias")
+                or key.endswith("_stderr")
+                or key.endswith("_stderr,none")
+                or key in {"sample_len", "sample_len,none"}
+            ):
+                continue
+            clean_key = key[:-5] if key.endswith(",none") else key
+            score_metrics[clean_key] = float(value)
 
         benchmark_data[task] = score_metrics
 
@@ -242,9 +252,15 @@ def output_results(lm_eval_results, speed_results,
             wandb_run.log(wandb_metrics)
 
     if wandb_run:
+        long_rows = [
+            [task, metric, float(value)]
+            for task, metrics in benchmark_data.items()
+            for metric, value in metrics.items()
+        ]
         wandb_run.log({
-            "benchmark/results_table": wandb.Table(
-                dataframe=benchmark_table
+            "benchmark/scores_table": wandb.Table(
+                columns=["benchmark", "metric", "score"],
+                data=long_rows,
             )
         })
         wandb_run.log(lm_eval_results["results"])

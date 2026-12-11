@@ -1,8 +1,4 @@
-# model: "out/gemma-3-270m-it-pruned"
-# model: "out/gemma-3-270m-it-pruned-distill_03"
-# model: "Qwen/Qwen3.5-2B"
-model: "out/manaca-1b-base-pruned"
-# model: "google/gemma-3-270m-it"
+model: "Maykeye/TinyLLama-v0"
 
 local_save:
   enabled: False
@@ -13,12 +9,12 @@ wandb:
   # For previous run just specify entity, project and id
   # Be sure to use the same model of that run
   enable_wandb: False
-  from_previous_run: True
-  previous_run_id: "fxu9wfvh"
-  entity: "blr-ophon-"
-  project: "Post-pruning distillation"
-  group: "gemma3-270m-it-Experiment-001"
-  name: "pruning"
+  from_previous_run: False
+  previous_run_id: ""
+  entity: ""
+  project: ""
+  group: ""
+  name: ""
   notes: ""
 
 prune:

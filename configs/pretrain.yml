@@ -21,10 +21,10 @@ wandb:
   enable_wandb: False
   from_previous_run: False
   previous_run_id: ""
-  entity: "blr-ophon-"
-  project: "Post-pruning distillation"
-  group: "gemma3-270m-it-Experiment-001"
-  name: "pretrain"
+  entity: ""
+  project: ""
+  group: ""
+  name: ""
   notes: ""
 
 # FIXME: main.py logs cfg["pretrain"] when wandb is enabled, whereas llm_swissknife/pre_training.py reads cfg["pre_train"]

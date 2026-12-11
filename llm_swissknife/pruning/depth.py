@@ -187,74 +187,66 @@ def calculate_layer_BI_importance(model, dataloader, device):
     # Setup hooks. The similarities are stored in layer_similarities at each pass
     hooks, layer_similarities, num_layers = _setup_layer_hooks_for_similarities(model)
 
-    layer_importance_log = {i: [] for i in range(num_layers)}
+    total_sim_sum = {i: 0.0 for i in range(num_layers)}
+    total_valid_tokens = {i: 0 for i in range(num_layers)}
 
-    with torch.inference_mode():
-        model.eval()
-        model.config.use_cache = False
+    try:
+        with torch.inference_mode():
+            model.eval()
+            model.config.use_cache = False
 
-        for batch_idx, batch in enumerate(tqdm(dataloader, desc="Processing batches")):
-            # Send batch to device then to model
-            inputs = {k: v.to(device) for k, v in batch.items()}
+            for batch_idx, batch in enumerate(tqdm(dataloader, desc="Processing batches")):
+                # Send batch to device then to model
+                inputs = {k: v.to(device) for k, v in batch.items()}
 
-            model.model(
-                input_ids=inputs["input_ids"],
-                attention_mask=inputs["attention_mask"],
-            )
-
-            # Calculate mean importance for each layer
-            for layer_idx in range(num_layers):
-                if layer_idx not in layer_similarities:
-                    raise RuntimeError(f"Layer {layer_idx} Hook failed.")
-
-                importance_scores = _batch_mean_BI_importance(
-                    layer_similarities[layer_idx],
-                    inputs["attention_mask"],
-                    is_first_batch=(batch_idx == 0)
+                model.model(
+                    input_ids=inputs["input_ids"],
+                    attention_mask=inputs["attention_mask"],
                 )
 
-                layer_importance_log[layer_idx].append(importance_scores)
+                # Accumulate token-level similarity sum and count in FP32/FP64
+                for layer_idx in range(num_layers):
+                    if layer_idx not in layer_similarities:
+                        raise RuntimeError(f"Layer {layer_idx} Hook failed.")
 
-            layer_similarities.clear()
+                    sim_sum, valid_count = _batch_similarity_sum_and_count(
+                        layer_similarities[layer_idx],
+                        inputs["attention_mask"],
+                        is_first_batch=(batch_idx == 0),
+                    )
+                    total_sim_sum[layer_idx] += sim_sum
+                    total_valid_tokens[layer_idx] += valid_count
 
-    for hook in hooks:
-        hook.remove()
+                layer_similarities.clear()
+    finally:
+        for hook in hooks:
+            hook.remove()
 
     final_scores = {}
-    for layer_idx, scores in layer_importance_log.items():
-        scores = torch.stack(scores)
-
-        valid_scores = scores[torch.isfinite(scores)]
-
-        if valid_scores.numel() == 0:
+    for layer_idx in range(num_layers):
+        if total_valid_tokens[layer_idx] == 0:
             raise RuntimeError(f"Layer {layer_idx} not captured. Hook failed.")
 
-        final_scores[layer_idx] = valid_scores.mean().item()
+        mean_similarity = total_sim_sum[layer_idx] / total_valid_tokens[layer_idx]
+        final_scores[layer_idx] = 1.0 - mean_similarity
 
     return final_scores
 
 
-def _batch_mean_BI_importance(similarities, attention_mask, is_first_batch=False):
+def _batch_similarity_sum_and_count(similarities, attention_mask, is_first_batch=False):
     """
-    Averages similarities ignoring padding tokens and returns importance.
+    Sums finite token cosine similarities ignoring padding tokens, returning (sum, count).
     """
-    attention_mask = attention_mask.to(similarities.device)
-    valid_similarities = similarities * attention_mask
-    num_valid_tokens = attention_mask.sum()
+    valid_mask = attention_mask.to(similarities.device).bool() & torch.isfinite(similarities)
+    num_valid_tokens = int(valid_mask.sum().item())
 
     if num_valid_tokens == 0:
         if is_first_batch:
-            print("Warning: layer contained only padding tokens in this batch.")
-        return 0.0
+            print("Warning: layer contained no valid finite tokens in this batch.")
+        return 0.0, 0
 
-    mean_similarity = valid_similarities.sum() / num_valid_tokens
-
-    if not torch.isfinite(mean_similarity):
-        if is_first_batch:
-            print("Warning: layer generated non-finite similarity values.")
-        return 0.0
-
-    return 1.0 - mean_similarity
+    sim_sum = similarities[valid_mask].double().sum().item()
+    return sim_sum, num_valid_tokens
 
 
 def _setup_layer_hooks_for_similarities(model):
@@ -267,7 +259,11 @@ def _setup_layer_hooks_for_similarities(model):
             input_tensor = input[0] if isinstance(input, tuple) else input
             output_tensor = output[0] if isinstance(output, tuple) else output
 
-            layer_similarities[layer_idx] = F.cosine_similarity(input_tensor, output_tensor, dim=-1)
+            layer_similarities[layer_idx] = F.cosine_similarity(
+                input_tensor.float(),
+                output_tensor.float(),
+                dim=-1,
+            )
 
         return hook
 
