@@ -1,4 +1,3 @@
-from unsloth import FastLanguageModel
 from transformers import BitsAndBytesConfig, AutoModelForCausalLM, AutoTokenizer
 import torch
 from peft import PeftModel, LoraConfig, get_peft_model, prepare_model_for_kbit_training
@@ -25,6 +24,7 @@ def load_peft_model(
     dtype = torch.bfloat16 if is_bf16 else torch.float16
 
     if use_unsloth:
+        from unsloth import FastLanguageModel
 
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name=model_path,

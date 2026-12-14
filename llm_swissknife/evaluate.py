@@ -43,11 +43,15 @@ def full_evaluate(cfg, device, output_path=None, wandb_run=None):
 
     if use_vllm:
         gpu_memory_utilization = benchmark_cfg["vllm_gpu_memory_utilization"]
+        enforce_eager = benchmark_cfg.get("vllm_enforce_eager", True)
+        enable_prefix_caching = benchmark_cfg.get("vllm_enable_prefix_caching", True)
 
         vllm_engine, lm_eval_results = run_benchmarks_vllm(
             model_path, tokenizer, benchmark_tasks,
             adapter_path,
             gpu_memory_utilization=gpu_memory_utilization,
+            enforce_eager=enforce_eager,
+            enable_prefix_caching=enable_prefix_caching,
             task_manager=task_manager,
         )
         model = vllm_engine.model
@@ -136,7 +140,7 @@ def measure_inference_time(model, tokenizer, device, use_vllm=False, max_new_tok
 
 def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks, adapter_path=None,
                         batch_size="auto", max_model_len=2048, gpu_memory_utilization=0.8,
-                        task_manager=None):
+                        enforce_eager=True, enable_prefix_caching=True, task_manager=None):
 
     max_lora_rank = 16          # Dummy value
     if adapter_path is not None:
@@ -149,8 +153,9 @@ def run_benchmarks_vllm(model_path, tokenizer, benchmark_tasks, adapter_path=Non
         max_lora_rank=max_lora_rank,
         dtype="bfloat16",
         gpu_memory_utilization=gpu_memory_utilization,
-        # Disables CUDA graphs. Faster startup, slower inference
-        # enforce_eager=True,
+        # Disables CUDA graphs. Faster startup and avoids LoRA/hybrid-model CUDA graph faults
+        enforce_eager=enforce_eager,
+        enable_prefix_caching=enable_prefix_caching,
         max_model_len=max_model_len,
     )
     lm_eval_results = lm_eval.simple_evaluate(

@@ -74,6 +74,7 @@ def main():
     subparsers.add_parser("build_ppl_task")
     subparsers.add_parser("sft")
     subparsers.add_parser("prune_profile")
+    subparsers.add_parser("vocab_trim")
     new_project_parser = subparsers.add_parser(
         "new_project",
         help="Copy template configs from configs/ to local_configs/<name>",
@@ -91,7 +92,8 @@ def main():
         create_new_project(args.name)
         return
 
-    import unsloth  # noqa: F401
+    if args.command in {"distill", "sft"}:
+        import unsloth  # noqa: F401
     from datasets import concatenate_datasets
     import wandb
     from llm_swissknife.evaluate import full_evaluate, build_custom_ppl_task
@@ -101,6 +103,7 @@ def main():
     from llm_swissknife.sft.fine_tune import fine_tune
     from llm_swissknife.pre_training import pre_train
     from llm_swissknife.pruning.profile import prune_profile
+    from llm_swissknife.pruning.vocab_trim import vocab_trim
     from my_data import (
         load_cosmopedia_distill,
         load_gigaverbo_v2_synth,
@@ -268,6 +271,12 @@ def main():
                 }
             })
         prune_profile(cfg, device, ds, output_path, wandb_run)
+
+    elif args.command == "vocab_trim":
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(30000)
+        ds2, _, ds2_info = load_wikipedia_pt(20000)
+        ds = concatenate_datasets([ds1, ds2])
+        vocab_trim(cfg, device, ds, output_path, wandb_run)
 
 
 if __name__ == """__main__""":

@@ -3,7 +3,8 @@ model: "Maykeye/TinyLLama-v0"
 local_save:
   # For benchmarks: Enable overwrite and put directory name
   enabled: False 
-  name: "profile_test"     # Name, not path. Will go in ./out
+  # Name, not path. Will go in ./out
+  name: ""
   overwrite: False
 
 wandb:
@@ -22,18 +23,33 @@ prune_profile:
   benchmark_tasks:
     - wikitext
     - tinyMMLU
-  depth_prune: True
-  depth_profiling_options:
-    - single_layer_ablation
-    - layer_bi_importance
-    - prune_ratio
-  # For prune_ratio task
-  protected_edge_layers: 1
-  max_removed_seq_length: 3
-  max_depth_prune_ratio: 0.6
-  depth_prune_ratio_steps: 0.1
+
+  # Depth prune
+  depth_prune: 
+    enabled: True
+    # Types: 'layer', 'attn', 'mlp'
+    block_type: "layer"
+    profiling_type:
+      - single_layer_ablation
+      - layer_bi_importance
+      - prune_ratio
+
+    # For prune_ratio task
+    protected_edge_layers: 1
+    max_removed_seq_length: 3
+    max_prune_ratio: 0.6
+    prune_ratio_steps: 0.1
 
   # Width prune
-  width_prune: True
-  max_width_prune_ratio: 0.6
-  width_prune_ratio_steps: 0.1
+  width_prune:
+    enabled: True
+    max_prune_ratio: 0.6
+    prune_ratio_steps: 0.1
+
+  vocab_trim:
+    enabled: True
+    min_vocab_size: 64_000
+    max_vocab_size: null          # Optional: cap sweep start (null = base vocab size)
+    vocab_size_steps: 8192
+    pruner_path: null             # Optional: path to precomputed leaf_freq.json
+    eval_samples: 500             # Held-out docs used to measure fertility/compression

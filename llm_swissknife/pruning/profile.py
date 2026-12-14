@@ -16,7 +16,15 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from llm_swissknife.pruning.common import build_pruning_dataloader
 from llm_swissknife.pruning.depth import calculate_layer_BI_importance, depth_prune
+from llm_swissknife.pruning.depth_block import (
+    ZeroBlock,
+    block_prune,
+    calculate_block_BI_importance,
+)
+from llm_swissknife.pruning.vocab_profile import profile_vocab_trim
 from llm_swissknife.pruning.width import width_prune
+
+VALID_DEPTH_BLOCK_TYPES = ("layer", "attn", "mlp")
 
 
 class PruneProfiler:
@@ -25,6 +33,9 @@ class PruneProfiler:
     def __init__(self, cfg, device, ds, output_path=None, wandb_run=None):
         self.cfg = cfg
         self.profile_cfg = cfg["prune_profile"]
+        self.depth_cfg = self.profile_cfg["depth_prune"]
+        self.width_cfg = self.profile_cfg["width_prune"]
+        self.vocab_cfg = self.profile_cfg.get("vocab_trim", {"enabled": False})
         self.model_path = cfg["model"]
         self.device = device
         self.ds = ds
@@ -33,14 +44,21 @@ class PruneProfiler:
         self.benchmark_tasks = self.profile_cfg["benchmark_tasks"]
         self.task_manager = TaskManager(include_path="tasks") if Path("tasks").exists() else None
 
-        self.cpu_model = AutoModelForCausalLM.from_pretrained(
-            self.model_path,
-            dtype=torch.bfloat16,
-            device_map="cpu",
+        needs_model = (
+            self.depth_cfg["enabled"] is True or self.width_cfg["enabled"] is True
         )
-        self.tokenizer = AutoTokenizer.from_pretrained(self.model_path)
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
+        if needs_model:
+            self.cpu_model = AutoModelForCausalLM.from_pretrained(
+                self.model_path,
+                dtype=torch.bfloat16,
+                device_map="cpu",
+            )
+            self.tokenizer = AutoTokenizer.from_pretrained(self.model_path)
+            if self.tokenizer.pad_token is None:
+                self.tokenizer.pad_token = self.tokenizer.eos_token
+        else:
+            self.cpu_model = None
+            self.tokenizer = None
 
     def run(self):
         """Execute all profiling modes enabled in cfg['prune_profile']."""
@@ -48,34 +66,47 @@ class PruneProfiler:
         depth_results_df = None
         depth_ratio_results_df = None
         width_results_df = None
+        vocab_results_df = None
 
-        if self.profile_cfg["depth_prune"] is True:
-            depth_options = self.profile_cfg["depth_profiling_options"]
+        if self.depth_cfg["enabled"] is True:
+            block_type = self._get_depth_block_type()
+            depth_options = self.depth_cfg["profiling_type"]
             bi_importance = None
 
             if "layer_bi_importance" in depth_options:
-                bi_importance, bi_df = self.profile_bi_importance()
+                bi_importance, bi_df = self.profile_bi_importance(block_type=block_type)
 
             if "single_layer_ablation" in depth_options:
                 depth_results_df = self.profile_single_layer_ablation(
-                    bi_importance=bi_importance
+                    bi_importance=bi_importance,
+                    block_type=block_type,
                 )
 
             if "prune_ratio" in depth_options:
-                depth_ratio_results_df = self.profile_depth_ratios()
+                depth_ratio_results_df = self.profile_depth_ratios(block_type=block_type)
 
-        if self.profile_cfg["width_prune"] is True:
+        if self.width_cfg["enabled"] is True:
             width_results_df = self.profile_width_ratios()
+
+        if self.vocab_cfg.get("enabled") is True:
+            vocab_results_df = profile_vocab_trim(
+                cfg=self.cfg,
+                ds=self.ds,
+                output_path=self.output_path,
+                wandb_run=self.wandb_run,
+            )
 
         return {
             "bi_importance": bi_df,
             "depth": depth_results_df,
             "depth_ratio": depth_ratio_results_df,
             "width": width_results_df,
+            "vocab_trim": vocab_results_df,
         }
 
-    def profile_bi_importance(self, batch_size=1, max_length=2048):
-        """Compute per-layer BI importance once on the unpruned model and plot it."""
+    def profile_bi_importance(self, batch_size=1, max_length=2048, block_type=None):
+        """Compute per-layer or per-block BI importance once on the unpruned model and plot it."""
+        block_type = self._get_depth_block_type(block_type)
         dataloader = build_pruning_dataloader(
             self.ds,
             self.tokenizer,
@@ -86,19 +117,29 @@ class PruneProfiler:
 
         model = self._clone_model_to_device()
         try:
-            bi_importance = calculate_layer_BI_importance(model, dataloader, self.device)
+            if block_type == "layer":
+                bi_importance = calculate_layer_BI_importance(model, dataloader, self.device)
+            else:
+                bi_importance = calculate_block_BI_importance(
+                    model, dataloader, self.device, block_type=block_type
+                )
         finally:
             self._release_device_memory(model)
 
         bi_df = _save_bi_importance_plot(
             bi_importance,
+            prefix=self._depth_prefix(block_type),
+            title=self._bi_plot_title(block_type),
             output_path=self.output_path,
             wandb_run=self.wandb_run,
         )
         return bi_importance, bi_df
 
-    def profile_single_layer_ablation(self, bi_importance=None, batch_size=1, max_length=2048):
-        """Remove one layer at a time and benchmark each ablated model."""
+    def profile_single_layer_ablation(
+        self, bi_importance=None, batch_size=1, max_length=2048, block_type=None
+    ):
+        """Remove one layer or block at a time and benchmark each ablated model."""
+        block_type = self._get_depth_block_type(block_type)
         layer_ablation_results = []
         num_layers = len(self.cpu_model.model.layers)
 
@@ -106,16 +147,29 @@ class PruneProfiler:
             model = self._clone_model_to_device()
             pruned_model = None
             try:
-                pruned_model = depth_prune(
-                    model,
-                    self.tokenizer,
-                    self.device,
-                    self.ds,
-                    batch_size=batch_size,
-                    max_length=max_length,
-                    removed_layers_ids=[layer_idx],
-                    keep_original=False,
-                )
+                if block_type == "layer":
+                    pruned_model = depth_prune(
+                        model,
+                        self.tokenizer,
+                        self.device,
+                        self.ds,
+                        batch_size=batch_size,
+                        max_length=max_length,
+                        removed_layers_ids=[layer_idx],
+                        keep_original=False,
+                    )
+                else:
+                    pruned_model = block_prune(
+                        model,
+                        self.tokenizer,
+                        self.device,
+                        self.ds,
+                        batch_size=batch_size,
+                        max_length=max_length,
+                        block_type=block_type,
+                        removed_layer_ids=[layer_idx],
+                        keep_original=False,
+                    )
                 lm_eval_results = self.quick_benchmark(pruned_model)
                 row = {"removed_layer": layer_idx}
                 if bi_importance is not None:
@@ -128,30 +182,32 @@ class PruneProfiler:
         return _save_profiling_outputs(
             layer_ablation_results,
             x_col="removed_layer",
-            x_label="Removed Layer",
-            prefix="depth",
+            x_label=self._ablation_x_label(block_type),
+            prefix=self._depth_prefix(block_type),
             integer_x=True,
             output_path=self.output_path,
             wandb_run=self.wandb_run,
             exclude_plot_cols={"bi_importance"},
         )
 
-    def profile_depth_ratios(self, batch_size=1, max_length=2048):
+    def profile_depth_ratios(self, batch_size=1, max_length=2048, block_type=None):
         """Sweep depth prune ratios and benchmark until protection heuristics cap removal."""
+        block_type = self._get_depth_block_type(block_type)
         values = self._build_ratio_steps(
-            self.profile_cfg["max_depth_prune_ratio"],
-            self.profile_cfg["depth_prune_ratio_steps"],
+            self.depth_cfg["max_prune_ratio"],
+            self.depth_cfg["prune_ratio_steps"],
         )
         num_layers = len(self.cpu_model.model.layers)
         depth_ratio_results = []
         seen_removed_counts = set()
+        unit_plural = "layers" if block_type == "layer" else f"{block_type} blocks"
 
         for value in values:
             expected_removed = int(round(value * num_layers))
             if expected_removed in seen_removed_counts:
                 print(
-                    f"Skipping depth prune ratio {value}: "
-                    f"already profiled {expected_removed} removed layers."
+                    f"Skipping depth ({block_type}) prune ratio {value}: "
+                    f"already profiled {expected_removed} removed {unit_plural}."
                 )
                 continue
 
@@ -159,29 +215,48 @@ class PruneProfiler:
             pruned_model = None
             stopped_by_heuristics = False
             try:
-                pruned_model = depth_prune(
-                    model,
-                    self.tokenizer,
-                    self.device,
-                    self.ds,
-                    batch_size=batch_size,
-                    max_length=max_length,
-                    prune_ratio=value,
-                    protected_edge_layers=self.profile_cfg["protected_edge_layers"],
-                    max_removed_seq_length=self.profile_cfg["max_removed_seq_length"],
-                    keep_original=False,
-                )
-                actual_removed = num_layers - len(pruned_model.model.layers)
+                if block_type == "layer":
+                    pruned_model = depth_prune(
+                        model,
+                        self.tokenizer,
+                        self.device,
+                        self.ds,
+                        batch_size=batch_size,
+                        max_length=max_length,
+                        prune_ratio=value,
+                        protected_edge_layers=self.depth_cfg["protected_edge_layers"],
+                        max_removed_seq_length=self.depth_cfg["max_removed_seq_length"],
+                        keep_original=False,
+                    )
+                    actual_removed = num_layers - len(pruned_model.model.layers)
+                else:
+                    pruned_model = block_prune(
+                        model,
+                        self.tokenizer,
+                        self.device,
+                        self.ds,
+                        batch_size=batch_size,
+                        max_length=max_length,
+                        block_type=block_type,
+                        prune_ratio=value,
+                        protected_edge_layers=self.depth_cfg["protected_edge_layers"],
+                        max_removed_seq_length=self.depth_cfg["max_removed_seq_length"],
+                        keep_original=False,
+                    )
+                    actual_removed = self._count_removed_blocks(
+                        pruned_model, block_type, original_num_layers=num_layers
+                    )
+
                 if actual_removed < expected_removed:
                     print(
-                        f"Stopping depth prune_ratio profiling at {value}: "
-                        f"requested {expected_removed} removed layers, but protection "
+                        f"Stopping depth ({block_type}) prune_ratio profiling at {value}: "
+                        f"requested {expected_removed} removed {unit_plural}, but protection "
                         f"heuristics only allowed {actual_removed}."
                     )
                     stopped_by_heuristics = True
                 else:
                     seen_removed_counts.add(actual_removed)
-                    print(f"Benchmarking for depth prune ratio of: {value}")
+                    print(f"Benchmarking for depth ({block_type}) prune ratio of: {value}")
                     lm_eval_results = self.quick_benchmark(pruned_model)
                     row = {"prune_ratio": value}
                     row.update(_extract_important_metrics(lm_eval_results))
@@ -195,8 +270,8 @@ class PruneProfiler:
         return _save_profiling_outputs(
             depth_ratio_results,
             x_col="prune_ratio",
-            x_label="Depth Prune Ratio",
-            prefix="depth_ratio",
+            x_label=self._ratio_x_label(block_type),
+            prefix=f"{self._depth_prefix(block_type)}_ratio",
             integer_x=False,
             output_path=self.output_path,
             wandb_run=self.wandb_run,
@@ -205,8 +280,8 @@ class PruneProfiler:
     def profile_width_ratios(self, batch_size=1, max_length=2048):
         """Sweep width prune ratios and benchmark each pruned model."""
         values = self._build_ratio_steps(
-            self.profile_cfg["max_width_prune_ratio"],
-            self.profile_cfg["width_prune_ratio_steps"],
+            self.width_cfg["max_prune_ratio"],
+            self.width_cfg["prune_ratio_steps"],
         )
         width_prune_results = []
 
@@ -258,6 +333,52 @@ class PruneProfiler:
             task_manager=self.task_manager,
         )
 
+    def _get_depth_block_type(self, block_type=None):
+        resolved = self.depth_cfg["block_type"] if block_type is None else block_type
+        if resolved not in VALID_DEPTH_BLOCK_TYPES:
+            raise ValueError(
+                f"Unsupported depth_prune.block_type '{resolved}'. "
+                f"Expected one of {VALID_DEPTH_BLOCK_TYPES}."
+            )
+        return resolved
+
+    @staticmethod
+    def _depth_prefix(block_type):
+        return "depth" if block_type == "layer" else f"depth_{block_type}"
+
+    @staticmethod
+    def _bi_plot_title(block_type):
+        if block_type == "layer":
+            return "BI Importance vs. Layer"
+        label = "Attention Block" if block_type == "attn" else "MLP Block"
+        return f"{label} BI Importance vs. Layer"
+
+    @staticmethod
+    def _ablation_x_label(block_type):
+        if block_type == "layer":
+            return "Removed Layer"
+        label = "Attention Block" if block_type == "attn" else "MLP Block"
+        return f"Removed {label} (Layer)"
+
+    @staticmethod
+    def _ratio_x_label(block_type):
+        if block_type == "layer":
+            return "Depth Prune Ratio"
+        return f"Depth ({block_type}) Prune Ratio"
+
+    @staticmethod
+    def _count_removed_blocks(model, block_type, original_num_layers=None):
+        attr = "self_attn" if block_type == "attn" else "mlp"
+        zero_blocks = sum(
+            1 for layer in model.model.layers if isinstance(getattr(layer, attr), ZeroBlock)
+        )
+        dropped_empty_layers = (
+            original_num_layers - len(model.model.layers)
+            if original_num_layers is not None
+            else 0
+        )
+        return zero_blocks + dropped_empty_layers
+
     def _clone_model_to_device(self):
         return copy.deepcopy(self.cpu_model).to(self.device)
 
@@ -308,7 +429,13 @@ def _extract_important_metrics(lm_eval_results):
     return extracted
 
 
-def _save_bi_importance_plot(bi_importance, output_path=None, wandb_run=None):
+def _save_bi_importance_plot(
+    bi_importance,
+    prefix="depth",
+    title="BI Importance vs. Layer",
+    output_path=None,
+    wandb_run=None,
+):
     """Save a Layer vs. BI Importance plot (when output_path is set) and log to W&B."""
     if not bi_importance:
         return pd.DataFrame()
@@ -326,12 +453,12 @@ def _save_bi_importance_plot(bi_importance, output_path=None, wandb_run=None):
         ax.plot(bi_df["layer"], bi_df["bi_importance"], marker="o")
         ax.set_xlabel("Layer")
         ax.set_ylabel("BI Importance")
-        ax.set_title("BI Importance vs. Layer")
+        ax.set_title(title)
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))
         ax.grid(True, linestyle="--", alpha=0.5)
         fig.tight_layout()
 
-        plot_path = output_dir / "depth_bi_importance.png"
+        plot_path = output_dir / f"{prefix}_bi_importance.png"
         fig.savefig(plot_path, dpi=150)
         plt.close(fig)
         print(f"Saved BI importance plot to: {plot_path}")
@@ -339,12 +466,12 @@ def _save_bi_importance_plot(bi_importance, output_path=None, wandb_run=None):
     if wandb_run is not None:
         table = wandb.Table(dataframe=bi_df)
         wandb_run.log({
-            "prune_profile/depth/bi_importance_table": table,
-            "prune_profile/depth/bi_importance_line": wandb.plot.line(
+            f"prune_profile/{prefix}/bi_importance_table": table,
+            f"prune_profile/{prefix}/bi_importance_line": wandb.plot.line(
                 table,
                 x="layer",
                 y="bi_importance",
-                title="BI Importance vs. Layer",
+                title=title,
             ),
         })
 

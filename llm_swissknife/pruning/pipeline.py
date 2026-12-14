@@ -5,6 +5,7 @@ from llm_swissknife.utils import (
 )
 from llm_swissknife.pruning.depth import depth_prune
 from llm_swissknife.pruning.width import width_prune
+from llm_swissknife.pruning.depth_block import block_prune
 from llm_swissknife.text_generation import run_generation_tests
 
 
@@ -30,19 +31,42 @@ def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
     # DEPTH PRUNING
     ###########################################################################
 
-    if prune_cfg["depth_prune"]:
-        pruned_model = depth_prune(
-            model, tokenizer, device, ds,
-            prune_ratio=prune_cfg["depth_prune_ratio"],
-            protected_edge_layers=prune_cfg["protected_edge_layers"],
-            max_removed_seq_length=prune_cfg["max_removed_seq_length"],
-            batch_size=prune_cfg["batch_size"],
-            max_length=prune_cfg["max_length"],
-            removed_layers_ids=prune_cfg["removed_layers_ids"],
-            keep_original=False
-        )
+    pruned_model = model
+    depth_cfg = prune_cfg["depth_prune"]
+    if depth_cfg["enabled"]:
+        block_type = depth_cfg["block_type"]
+
+        if block_type == "layer":
+            pruned_model = depth_prune(
+                pruned_model, tokenizer, device, ds,
+                prune_ratio=depth_cfg["prune_ratio"],
+                protected_edge_layers=depth_cfg["protected_edge_layers"],
+                max_removed_seq_length=depth_cfg["max_removed_seq_length"],
+                batch_size=prune_cfg["batch_size"],
+                max_length=prune_cfg["max_length"],
+                removed_layers_ids=depth_cfg["removed_layers_ids"],
+                keep_original=False
+            )
+        elif block_type in {"attn", "mlp"}:
+            pruned_model = block_prune(
+                pruned_model, tokenizer, device, ds,
+                block_type=block_type,
+                prune_ratio=depth_cfg["prune_ratio"],
+                protected_edge_layers=depth_cfg["protected_edge_layers"],
+                max_removed_seq_length=depth_cfg["max_removed_seq_length"],
+                batch_size=prune_cfg["batch_size"],
+                max_length=prune_cfg["max_length"],
+                removed_layer_ids=depth_cfg["removed_layers_ids"],
+                keep_original=False
+            )
+        else:
+            raise ValueError(
+                f"Unsupported block_type '{block_type}'. "
+                "Expected 'layer', 'attn', or 'mlp'."
+            )
+
         depth_result = (
-            f"Size after depth pruning: {get_num_parameters(pruned_model):,} "
+            f"Size after depth pruning ({block_type}): {get_num_parameters(pruned_model):,} "
             f"({get_num_parameters(pruned_model) / 1e9:.1f}B)"
         )
         print(depth_result)
@@ -50,10 +74,11 @@ def prune_model(cfg, device, ds, output_path=None, wandb_run=None):
     # WIDTH PRUNING
     ###########################################################################
 
-    if prune_cfg["width_prune"]:
+    width_cfg = prune_cfg["width_prune"]
+    if width_cfg["enabled"]:
         pruned_model = width_prune(
-            model, tokenizer, device, ds,
-            prune_ratio=prune_cfg["width_prune_ratio"],
+            pruned_model, tokenizer, device, ds,
+            prune_ratio=width_cfg["prune_ratio"],
             batch_size=prune_cfg["batch_size"],
             max_length=prune_cfg["max_length"],
             keep_original=False

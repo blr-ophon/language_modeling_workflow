@@ -4,7 +4,8 @@ peft_adapter: null
 local_save:
   # For benchmarks: Enable overwrite and put directory name
   enabled: False
-  name: "manaca-1b-base-pruned-benchmark"     # Name, not path. Will go in ./out
+  # Name, not path. Will go in ./out
+  name: ""
   overwrite: False
 
 wandb:
