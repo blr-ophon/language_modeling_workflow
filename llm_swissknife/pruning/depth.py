@@ -71,6 +71,8 @@ def remove_layers(model, layers_to_remove):
             layer.layer_idx = new_idx
         if hasattr(layer, "self_attn") and hasattr(layer.self_attn, "layer_idx"):
             layer.self_attn.layer_idx = new_idx
+        if hasattr(layer, "linear_attn") and hasattr(layer.linear_attn, "layer_idx"):
+            layer.linear_attn.layer_idx = new_idx
 
     return model
 

@@ -26,8 +26,23 @@ class ZeroBlock(nn.Module):
         return zeros
 
 
+def _get_block_attr(layer, block_type):
+    """Return (attribute_name, return_tuple) for the target sub-block on `layer`."""
+    if block_type == "attn":
+        if hasattr(layer, "self_attn"):
+            return "self_attn", True
+        if hasattr(layer, "linear_attn"):
+            return "linear_attn", False
+        raise AttributeError(
+            f"Layer {type(layer).__name__} has neither 'self_attn' nor 'linear_attn'."
+        )
+    if block_type == "mlp":
+        return "mlp", False
+    raise ValueError(f"Unsupported block_type '{block_type}'. Expected one of {VALID_BLOCK_TYPES}.")
+
+
 def _is_prenorm_model(model):
-    """Detect whether model.model.layers[0] uses pre-norm or post-norm around self_attn."""
+    """Detect whether model.model.layers[0] uses pre-norm or post-norm around attention."""
     layer = model.model.layers[0]
     has_input_ln = hasattr(layer, "input_layernorm")
     has_post_attn_ln = hasattr(layer, "post_attention_layernorm")
@@ -41,6 +56,8 @@ def _is_prenorm_model(model):
         src = inspect.getsource(type(layer).forward)
         input_ln_pos = src.find("self.input_layernorm")
         attn_pos = src.find("self.self_attn")
+        if attn_pos == -1:
+            attn_pos = src.find("self.linear_attn")
         if input_ln_pos != -1 and attn_pos != -1:
             return input_ln_pos < attn_pos
     except (OSError, TypeError):
@@ -118,15 +135,18 @@ def block_prune(
 
 def remove_empty_layers(model):
     """
-    Remove any decoder layers where both self_attn and mlp have been replaced
-    by ZeroBlock (e.g. after running attn and mlp pruning sequentially).
+    Remove any decoder layers where both attention (self_attn/linear_attn) and mlp
+    have been replaced by ZeroBlock (e.g. after running attn and mlp pruning sequentially).
     """
-    empty_layer_ids = [
-        idx
-        for idx, layer in enumerate(model.model.layers)
-        if isinstance(getattr(layer, "self_attn", None), ZeroBlock)
-        and isinstance(getattr(layer, "mlp", None), ZeroBlock)
-    ]
+    empty_layer_ids = []
+    for idx, layer in enumerate(model.model.layers):
+        attn_is_zero = (
+            isinstance(getattr(layer, "self_attn", None), ZeroBlock)
+            or isinstance(getattr(layer, "linear_attn", None), ZeroBlock)
+        )
+        mlp_is_zero = isinstance(getattr(layer, "mlp", None), ZeroBlock)
+        if attn_is_zero and mlp_is_zero:
+            empty_layer_ids.append(idx)
     if not empty_layer_ids:
         return model
 
@@ -170,10 +190,8 @@ def remove_block(model, layer_ids, block_type, prenorm=True):
             raise IndexError(f"Layer index {layer_idx} out of range for {num_layers} layers.")
 
         layer = layers[layer_idx]
-        if block_type == "attn":
-            layer.self_attn = ZeroBlock(return_tuple=True)
-        else:
-            layer.mlp = ZeroBlock(return_tuple=False)
+        block_attr, return_tuple = _get_block_attr(layer, block_type)
+        setattr(layer, block_attr, ZeroBlock(return_tuple=return_tuple))
 
         norm_attr = _get_block_norm_attr(layer, block_type, prenorm)
         if norm_attr is not None:
@@ -391,7 +409,8 @@ def _setup_block_hooks_for_similarities(model, block_type="attn", prenorm=True):
         return hook
 
     for i, layer in enumerate(layers):
-        subblock = layer.self_attn if block_type == "attn" else layer.mlp
+        block_attr, _ = _get_block_attr(layer, block_type)
+        subblock = getattr(layer, block_attr)
         norm_attr = _get_block_norm_attr(layer, block_type, prenorm)
 
         if prenorm:

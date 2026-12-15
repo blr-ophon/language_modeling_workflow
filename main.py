@@ -75,6 +75,7 @@ def main():
     subparsers.add_parser("sft")
     subparsers.add_parser("prune_profile")
     subparsers.add_parser("vocab_trim")
+    subparsers.add_parser("vocab_profile")
     new_project_parser = subparsers.add_parser(
         "new_project",
         help="Copy template configs from configs/ to local_configs/<name>",
@@ -103,6 +104,7 @@ def main():
     from llm_swissknife.sft.fine_tune import fine_tune
     from llm_swissknife.pre_training import pre_train
     from llm_swissknife.pruning.profile import prune_profile
+    from llm_swissknife.pruning.vocab_profile import profile_vocab_trim
     from llm_swissknife.pruning.vocab_trim import vocab_trim
     from my_data import (
         load_cosmopedia_distill,
@@ -179,10 +181,18 @@ def main():
         ds = concatenate_datasets([ds1, ds2])
 
         prune_cfg = cfg["prune"]
-        prune_cfg["from model"] = cfg["model"]
         if wandb_run:
+            logged_prune_cfg = {
+                "from_model": cfg["model"],
+                "batch_size": prune_cfg["batch_size"],
+                "max_length": prune_cfg["max_length"],
+            }
+            if prune_cfg["depth_prune"]["enabled"]:
+                logged_prune_cfg["depth_prune"] = prune_cfg["depth_prune"]
+            if prune_cfg["width_prune"]["enabled"]:
+                logged_prune_cfg["width_prune"] = prune_cfg["width_prune"]
             wandb_run.config.update({
-                "prune_config": cfg["prune"],
+                "prune_config": logged_prune_cfg,
                 "user_dataset_config": {
                     "datasets": {
                         "1": ds1_info,
@@ -257,12 +267,23 @@ def main():
         pre_train(cfg, device, train_ds, eval_ds, output_path, wandb_run)
 
     elif args.command == "prune_profile":
-        ds1, _, ds1_info = load_gigaverbo_v2_synth(250)
-        ds2, _, ds2_info = load_wikipedia_pt(250)
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(800)
+        ds2, _, ds2_info = load_wikipedia_pt(200)
         ds = concatenate_datasets([ds1, ds2])
         if wandb_run:
+            profile_cfg = cfg["prune_profile"]
+            logged_profile_cfg = {
+                "from_model": cfg["model"],
+                "benchmark_tasks": profile_cfg["benchmark_tasks"],
+            }
+            if profile_cfg["depth_prune"]["enabled"]:
+                logged_profile_cfg["depth_prune"] = profile_cfg["depth_prune"]
+            if profile_cfg["width_prune"]["enabled"]:
+                logged_profile_cfg["width_prune"] = profile_cfg["width_prune"]
+            if profile_cfg.get("vocab_trim", {}).get("enabled"):
+                logged_profile_cfg["vocab_trim"] = profile_cfg["vocab_trim"]
             wandb_run.config.update({
-                "prune_profile_config": cfg["prune_profile"],
+                "prune_profile_config": logged_profile_cfg,
                 "prune_profile_datasets": {
                     "datasets": {
                         "1": ds1_info,
@@ -276,7 +297,40 @@ def main():
         ds1, _, ds1_info = load_gigaverbo_v2_synth(30000)
         ds2, _, ds2_info = load_wikipedia_pt(20000)
         ds = concatenate_datasets([ds1, ds2])
+        if wandb_run:
+            wandb_run.config.update({
+                "vocab_trim_config": {
+                    "from_model": cfg["model"],
+                    **cfg["prune"]["vocab_trim"],
+                },
+                "vocab_trim_datasets": {
+                    "datasets": {
+                        "1": ds1_info,
+                        "2": ds2_info,
+                    }
+                }
+            })
+
         vocab_trim(cfg, device, ds, output_path, wandb_run)
+
+    elif args.command == "vocab_profile":
+        ds1, _, ds1_info = load_gigaverbo_v2_synth(30000)
+        ds2, _, ds2_info = load_wikipedia_pt(20000)
+        ds = concatenate_datasets([ds1, ds2]).shuffle(seed=42)
+        if wandb_run:
+            wandb_run.config.update({
+                "vocab_profile_config": {
+                    "from_model": cfg["model"],
+                    **cfg["prune_profile"]["vocab_trim"],
+                },
+                "vocab_profile_datasets": {
+                    "datasets": {
+                        "1": ds1_info,
+                        "2": ds2_info,
+                    }
+                }
+            })
+        profile_vocab_trim(cfg, ds, output_path=output_path, wandb_run=wandb_run)
 
 
 if __name__ == """__main__""":

@@ -28,7 +28,7 @@ def full_evaluate(cfg, device, output_path=None, wandb_run=None):
     use_vllm = benchmark_cfg["use_vllm"]
     benchmark_tasks = benchmark_cfg["tasks"]
     local_save_cfg = cfg["local_save"]
-    if local_save_cfg["enabled"] and local_save_cfg["overwrite"]:
+    if local_save_cfg["enabled"] and not local_save_cfg["overwrite"]:
         raise ValueError(
                 "Invalid local save configuration for benchmarking: Set "
                 "'overwrite' to true and specify the model path to append "

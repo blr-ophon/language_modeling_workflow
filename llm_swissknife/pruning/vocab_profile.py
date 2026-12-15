@@ -88,6 +88,10 @@ def _save_vocab_profile_outputs(results_df, output_path=None, wandb_run=None):
         results_df.to_csv(csv_path, index=False)
         print(f"Saved vocab profiling CSV to: {csv_path}")
 
+        table_path = output_dir / "vocab_trim_results_table.txt"
+        table_path.write_text(results_df.to_string(index=False) + "\n", encoding="utf-8")
+        print(f"Saved vocab profiling table to: {table_path}")
+
         for metric_col in metric_cols:
             fig, ax = plt.subplots(figsize=(8, 4.5))
             ax.plot(results_df["vocab_size"], results_df[metric_col], marker="o")
@@ -105,11 +109,12 @@ def _save_vocab_profile_outputs(results_df, output_path=None, wandb_run=None):
             print(f"Saved vocab profiling plot to: {plot_path}")
 
     if wandb_run is not None:
-        table = wandb.Table(dataframe=results_df)
-        wandb_logs = {"vocab_trim/results_table": table}
+        results_table = wandb.Table(dataframe=results_df)
+        plot_table = wandb.Table(dataframe=results_df)
+        wandb_logs = {"vocab_trim/results_table": results_table}
         for metric_col in metric_cols:
             wandb_logs[f"vocab_trim/{metric_col}_line"] = wandb.plot.line(
-                table,
+                plot_table,
                 x="vocab_size",
                 y=metric_col,
                 title=f"{metric_col} vs. Vocab Size",

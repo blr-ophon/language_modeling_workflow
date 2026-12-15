@@ -368,10 +368,17 @@ class PruneProfiler:
 
     @staticmethod
     def _count_removed_blocks(model, block_type, original_num_layers=None):
-        attr = "self_attn" if block_type == "attn" else "mlp"
-        zero_blocks = sum(
-            1 for layer in model.model.layers if isinstance(getattr(layer, attr), ZeroBlock)
-        )
+        if block_type == "attn":
+            zero_blocks = sum(
+                1
+                for layer in model.model.layers
+                if isinstance(getattr(layer, "self_attn", None), ZeroBlock)
+                or isinstance(getattr(layer, "linear_attn", None), ZeroBlock)
+            )
+        else:
+            zero_blocks = sum(
+                1 for layer in model.model.layers if isinstance(getattr(layer, "mlp", None), ZeroBlock)
+            )
         dropped_empty_layers = (
             original_num_layers - len(model.model.layers)
             if original_num_layers is not None
