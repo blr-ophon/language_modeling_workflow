@@ -20,6 +20,7 @@ import yaml
 # TODO: Verify if throughput calculation looks like the one used on ShortenedLlama
 # TODO: Modularize config.yml into multiple config files in configs
 # TODO: Load big models (8B >>) with quantization for pruning 
+# TODO: Prune VL components
 
 
 def create_new_project(project_name, src_dir="configs", dest_root="local_configs"):

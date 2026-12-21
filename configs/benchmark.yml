@@ -31,13 +31,9 @@ benchmark:
     # - cosmopedia_ppl_custom
     # - lambada_openai
     # - wikitext
-    # - xwinograd_pt
     # - portuguese_bench
-    # - enem_challenge
-    # - mmlu_pt_llama
-    # - assin2_rte
-    # - assin2_sts
-    # - belebele_por_Latn
+    # - ifeval
+    # - ifbench
   measure_inference: True
   use_vllm: True
   vllm_gpu_memory_utilization: 0.8
